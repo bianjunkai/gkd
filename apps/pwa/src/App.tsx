@@ -109,9 +109,11 @@ function RouteSheet({
   onKeep: () => void;
 }) {
   const hint = useMemoHint(draft.text);
+  const [committing, setCommitting] = useState(false);
   const [plan, setPlan] = useState<Plan>({
     todo: {
-      on: !hint.worry || hint.wakeHint !== null,
+      // 只有存在不含担忧词的行动候选短句时才预选；标题留空要求用户填写
+      on: extractTitle(draft.text) !== '',
       title: extractTitle(draft.text),
       later: hint.wakeHint !== null,
       wakeAt: hint.wakeHint?.at ?? null,
@@ -120,30 +122,39 @@ function RouteSheet({
     jar: { on: hint.worry, releaseType: 'NONE', dueAt: null },
   });
 
-  const canCommit = (plan.todo.on && plan.todo.title.trim()) || plan.jar.on;
+  const canCommit =
+    !committing &&
+    ((plan.todo.on && plan.todo.title.trim()) || plan.jar.on);
   const lines = planLines(plan, hint.wakeLabel);
 
   async function confirm() {
     if (!canCommit) return;
-    const todos = plan.todo.on && plan.todo.title.trim()
-      ? [{
-          title: plan.todo.title.trim(),
-          wakeAt: plan.todo.later ? plan.todo.wakeAt : null,
-          wakeEstimated: plan.todo.later ? plan.todo.wakeEstimated : false,
-        }]
-      : [];
-    const jars = plan.jar.on
-      ? [{
-          text: draft.text,
-          summary: plan.jar.releaseType === 'TIME' && plan.jar.dueAt !== null
-            ? `按时间 ${fmtDT(plan.jar.dueAt)} 释放`
-            : '不设期限',
-          releaseType: plan.jar.releaseType,
-          dueAt: plan.jar.dueAt,
-        }]
-      : [];
-    const result = await store.commit(draft.id, { todos, jars });
-    onDone({ result, sealedText: plan.jar.on });
+    setCommitting(true);
+    try {
+      const todos =
+        plan.todo.on && plan.todo.title.trim()
+          ? [{
+              title: plan.todo.title.trim(),
+              later: plan.todo.later,
+              wakeAt: plan.todo.later ? plan.todo.wakeAt : null,
+              wakeEstimated: plan.todo.later ? plan.todo.wakeEstimated : false,
+            }]
+          : [];
+      const jars = plan.jar.on
+        ? [{
+            text: draft.text,
+            summary: plan.jar.releaseType === 'TIME' && plan.jar.dueAt !== null
+              ? `按时间 ${fmtDT(plan.jar.dueAt)} 释放`
+              : '不设期限',
+            releaseType: plan.jar.releaseType,
+            dueAt: plan.jar.dueAt,
+          }]
+        : [];
+      const result = await store.commit(draft.id, { todos, jars });
+      onDone({ result, sealedText: plan.jar.on });
+    } finally {
+      setCommitting(false);
+    }
   }
 
   return (
@@ -163,9 +174,12 @@ function RouteSheet({
               <input
                 className="title-input"
                 value={plan.todo.title}
-                placeholder="要做什么（一句可执行的话）"
+                placeholder={plan.todo.title ? undefined : '要做什么（一句可执行的话，需自行填写）'}
                 onChange={(e) => setPlan((p) => ({ ...p, todo: { ...p.todo, title: e.target.value } }))}
               />
+              {!plan.todo.title.trim() && (
+                <p className="hint">输入里没有明确的行动，请写下要做的一步；担忧原文不会自动变成任务。</p>
+              )}
               <div className="radio-row">
                 <label>
                   <input
@@ -290,16 +304,19 @@ function ReleaseOverlay({
   onDone: () => void;
 }) {
   const [breaking, setBreaking] = useState(false);
-  const timer = useRef<number | null>(null);
+  // onDone 与 reduceMotion 存 ref：计时器只在挂起时设置一次，
+  // 不因父组件重渲染（如 toast 变化）重置或重复安排。
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
 
   useEffect(() => {
     const t = window.setTimeout(() => setBreaking(true), 60);
-    timer.current = window.setTimeout(onDone, reduceMotion ? 1600 : 3200);
+    const close = window.setTimeout(() => doneRef.current(), reduceMotion ? 1600 : 3200);
     return () => {
       window.clearTimeout(t);
-      if (timer.current) window.clearTimeout(timer.current);
+      window.clearTimeout(close);
     };
-  }, [onDone, reduceMotion]);
+  }, []);
 
   const text =
     events[0].reasonCode === 'TIME' || events[0].reasonCode === 'CATCHUP'
@@ -331,33 +348,33 @@ function ReleaseOverlay({
 
 function Home({
   todos,
-  drafts,
   onCapture,
-  onOpenDraft,
   onComplete,
   onReschedule,
   onEdit,
   onCancel,
 }: {
   todos: Todo[];
-  drafts: CaptureDraft[];
-  onCapture: (text: string) => void;
-  onOpenDraft: (d: CaptureDraft) => void;
+  onCapture: (text: string) => Promise<boolean>;
   onComplete: (t: Todo) => void;
   onReschedule: (t: Todo) => void;
   onEdit: (t: Todo) => void;
   onCancel: (t: Todo) => void;
 }) {
   const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
   return (
     <div className="home">
       <form
         className="capture"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (!text.trim()) return;
-          onCapture(text.trim());
-          setText('');
+          if (!text.trim() || sending) return;
+          setSending(true);
+          // 先落本地草稿，成功才清空输入（失败不丢字）
+          const ok = await onCapture(text.trim());
+          setSending(false);
+          if (ok) setText('');
         }}
       >
         <textarea
@@ -366,16 +383,10 @@ function Home({
           rows={2}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" disabled={!text.trim()}>
-          放进来
+        <button type="submit" disabled={!text.trim() || sending}>
+          {sending ? '保存中…' : '放进来'}
         </button>
       </form>
-
-      {drafts.length > 0 && (
-        <button className="draft-row" onClick={() => onOpenDraft(drafts[0])}>
-          有没放好的记录，继续放置 →
-        </button>
-      )}
 
       {todos.length === 0 ? (
         <p className="empty">现在没有需要做的事</p>
@@ -413,21 +424,25 @@ function Home({
 function Settings({
   dormant,
   jars,
+  drafts,
   reduceMotion,
   setReduceMotion,
   onChanged,
   onWoken,
   onRelease,
   onToast,
+  onOpenDraft,
 }: {
   dormant: Todo[];
   jars: SealedJar[];
+  drafts: CaptureDraft[];
   reduceMotion: boolean;
   setReduceMotion: (v: boolean) => void;
   onChanged: () => void;
   onWoken: (titles: string[]) => void;
   onRelease: (jar: SealedJar) => void;
   onToast: (text: string) => void;
+  onOpenDraft: (d: CaptureDraft) => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(0);
@@ -453,9 +468,11 @@ function Settings({
                 <button
                   className="ghost sm"
                   onClick={async () => {
-                    await store.rescheduleTodo(t.id, null);
-                    onChanged();
-                    onWoken([t.title]);
+                    const r = await store.activateTodo(t.id);
+                    if (r === 'active') {
+                      onChanged();
+                      onWoken([t.title]);
+                    }
                   }}
                 >
                   现在做
@@ -463,9 +480,18 @@ function Settings({
                 <button
                   className="ghost sm"
                   onClick={async () => {
-                    const v = window.prompt('浮出时间（留空则不设时间）', t.wakeAt !== null ? toInputValue(t.wakeAt) : '');
+                    const v = window.prompt('浮出时间（清空并确定 = 不设时间）', t.wakeAt !== null ? toInputValue(t.wakeAt) : '');
                     if (v === null) return;
-                    await store.rescheduleTodo(t.id, fromInputValue(v));
+                    if (v.trim() === '') {
+                      await store.rescheduleTodo(t.id, null);
+                    } else {
+                      const ts = fromInputValue(v);
+                      if (ts === null) {
+                        onToast('时间格式不对，未修改');
+                        return;
+                      }
+                      await store.rescheduleTodo(t.id, ts);
+                    }
                     onChanged();
                   }}
                 >
@@ -535,6 +561,34 @@ function Settings({
         </ul>
       )}
 
+      {drafts.length > 0 && (
+        <>
+          <h2>未放置的记录</h2>
+          <ul className="mgmt-list">
+            {drafts.map((d) => (
+              <li key={d.id}>
+                <span className="ops">
+                  <button className="ghost sm" onClick={() => onOpenDraft(d)}>
+                    继续放置
+                  </button>
+                  <button
+                    className="ghost sm"
+                    onClick={async () => {
+                      if (window.confirm('删除这条未放置的记录？不可恢复。')) {
+                        await store.deleteDraft(d.id);
+                        onChanged();
+                      }
+                    }}
+                  >
+                    删除
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       <h2>偏好与隐私</h2>
       <label className="switch-row">
         <input type="checkbox" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} />
@@ -578,6 +632,7 @@ export default function App() {
   const [sheet, setSheet] = useState<CaptureDraft | null>(null);
   const [overlayEvents, setOverlayEvents] = useState<ReleaseEvent[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [storageError, setStorageError] = useState(false);
   const [reduceMotion, setReduceMotion] = useReduceMotion();
 
   const toast = useCallback((text: string, action?: Toast['action'], ttl = 4000) => {
@@ -595,21 +650,36 @@ export default function App() {
     setDrafts(await store.listDrafts());
   }, []);
 
-  // 打开时即时处理：唤醒 + 到期补算 + 合批反馈
+  // 打开时即时处理：唤醒 + 到期补算 + 合批反馈；存储失败必须可见，不伪装成空首页
   useEffect(() => {
+    let cancelled = false;
     (async () => {
-      await store.tickWakeup();
-      await store.releaseDueJars();
-      const pending = await store.pendingEvents();
-      if (pending.length > 0) setOverlayEvents(pending);
-      await refresh();
+      try {
+        await store.tickWakeup();
+        await store.releaseDueJars();
+        const pending = await store.pendingEvents();
+        if (!cancelled && pending.length > 0) setOverlayEvents(pending);
+        await refresh();
+        if (!cancelled) setStorageError(false);
+      } catch {
+        if (!cancelled) setStorageError(true);
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [refresh]);
 
-  async function capture(text: string) {
-    const draft = await store.createDraft(text);
-    setSheet(draft);
-    await refresh();
+  async function capture(text: string): Promise<boolean> {
+    try {
+      const draft = await store.createDraft(text);
+      setSheet(draft);
+      await refresh();
+      return true;
+    } catch {
+      toast('保存失败，内容还在输入框，请重试');
+      return false;
+    }
   }
 
   async function onCommitDone(outcome: CommitOutcome) {
@@ -658,46 +728,71 @@ export default function App() {
       </header>
 
       {view === 'home' ? (
-        <Home
-          todos={active}
-          drafts={drafts}
-          onCapture={capture}
-          onOpenDraft={(d) => setSheet(d)}
-          onComplete={async (t) => {
-            const r = await store.completeTodo(t.id);
-            if (r === 'done') {
-              toast(`已完成：${t.title}`);
+        <>
+          {storageError && (
+            <div className="storage-error" role="alert">
+              本地存储不可用，数据无法保存。
+              <button
+                className="ghost sm"
+                onClick={() => {
+                  setStorageError(false);
+                  window.location.reload();
+                }}
+              >
+                重试
+              </button>
+            </div>
+          )}
+          <Home
+            todos={active}
+            onCapture={capture}
+            onComplete={async (t) => {
+              const r = await store.completeTodo(t.id);
+              if (r === 'done') {
+                toast(`已完成：${t.title}`);
+                await refresh();
+              }
+            }}
+            onReschedule={async (t) => {
+              const v = window.prompt('休眠到什么时候？（清空并确定 = 不设时间）', '');
+              if (v === null) return;
+              if (v.trim() === '') {
+                await store.rescheduleTodo(t.id, null);
+              } else {
+                const ts = fromInputValue(v);
+                if (ts === null) {
+                  toast('时间格式不对，未修改');
+                  return;
+                }
+                await store.rescheduleTodo(t.id, ts);
+              }
               await refresh();
-            }
-          }}
-          onReschedule={async (t) => {
-            const v = window.prompt('休眠到什么时候？（留空则休眠且不设时间）', '');
-            if (v === null) return;
-            await store.rescheduleTodo(t.id, fromInputValue(v));
-            await refresh();
-          }}
-          onEdit={async (t) => {
-            const v = window.prompt('修改任务', t.title);
-            if (v === null || !v.trim()) return;
-            await store.editTodoTitle(t.id, v.trim());
-            await refresh();
-          }}
-          onCancel={async (t) => {
-            if (!window.confirm(`取消「${t.title}」？`)) return;
-            await store.cancelTodo(t.id);
-            await refresh();
-          }}
-        />
+            }}
+            onEdit={async (t) => {
+              const v = window.prompt('修改任务', t.title);
+              if (v === null || !v.trim()) return;
+              await store.editTodoTitle(t.id, v.trim());
+              await refresh();
+            }}
+            onCancel={async (t) => {
+              if (!window.confirm(`取消「${t.title}」？`)) return;
+              await store.cancelTodo(t.id);
+              await refresh();
+            }}
+          />
+        </>
       ) : (
         <Settings
           dormant={dormant}
           jars={jars}
+          drafts={drafts}
           reduceMotion={reduceMotion}
           setReduceMotion={setReduceMotion}
           onChanged={refresh}
           onWoken={(titles) => toast(`现在可以做：${titles.join('、')}`)}
           onRelease={(j) => releaseAndShow([{ id: j.id }], 'MANUAL')}
           onToast={toast}
+          onOpenDraft={(d) => setSheet(d)}
         />
       )}
 
@@ -713,6 +808,7 @@ export default function App() {
             const ids = overlayEvents.map((e) => e.id);
             setOverlayEvents(null);
             await store.consumeEvents(ids);
+            await store.cleanupReleased(); // 最小留存：消费后删除事件与已释放罐
             await refresh();
           }}
         />

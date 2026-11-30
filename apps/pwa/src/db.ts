@@ -18,10 +18,12 @@ const STORES: StoreName[] = ['drafts', 'todos', 'jars', 'events', 'commits'];
 /** 内存驱动：测试与无 IndexedDB 环境的兜底。 */
 export function memoryDriver(): Driver {
   const data = new Map<StoreName, Map<string, unknown>>();
+  let memChain: Promise<unknown> = Promise.resolve();
   for (const s of STORES) data.set(s, new Map());
   const wrap = (): Driver => ({
     async get<T>(store: StoreName, id: string) {
-      return data.get(store)!.get(id) as T | undefined;
+      const v = data.get(store)!.get(id) as T | undefined;
+      return v === undefined ? undefined : structuredClone(v);
     },
     async put<T extends { id: string }>(store: StoreName, value: T) {
       data.get(store)!.set(value.id, structuredClone(value));
@@ -30,11 +32,14 @@ export function memoryDriver(): Driver {
       data.get(store)!.delete(id);
     },
     async getAll<T>(store: StoreName) {
-      return [...data.get(store)!.values()] as T[];
+      return [...data.get(store)!.values()].map((v) => structuredClone(v)) as T[];
     },
     async transact<R>(_stores: StoreName[], fn: (tx: Driver) => Promise<R>) {
-      // 内存驱动天然同进程原子；不做嵌套 wrap，直接复用同一视图。
-      return fn(wrap());
+      // 内存驱动：串行化事务以对齐 IndexedDB readwrite 事务的隔离语义
+      //（事务不交错），但仍无真实磁盘故障回滚路径。
+      const run = memChain.then(() => fn(wrap()));
+      memChain = run.catch(() => {});
+      return run;
     },
   });
   return wrap();
@@ -57,6 +62,10 @@ export function idbDriver(): Driver {
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
+      // 打开失败不缓存：同一页面生命周期内允许重试
+      dbp.catch(() => {
+        dbp = null;
+      });
     }
     return dbp;
   }
@@ -68,6 +77,7 @@ export function idbDriver(): Driver {
     });
   }
 
+  /** 单次操作：以事务完成为成功边界（请求成功但事务中止不算成功）。 */
   async function single<T>(
     store: StoreName,
     mode: IDBTransactionMode,
@@ -75,7 +85,20 @@ export function idbDriver(): Driver {
   ): Promise<T> {
     const db = await open();
     const tx = db.transaction(store, mode);
-    return requestAsPromise(op(tx.objectStore(store)));
+    const p = requestAsPromise(op(tx.objectStore(store)));
+    const done = txDone(tx);
+    const value = await p;
+    await done;
+    return value;
+  }
+
+  /** 事务结束（complete/abort/error）的统一 Promise。 */
+  function txDone(tx: IDBTransaction): Promise<void> {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('事务中止'));
+      tx.onerror = () => reject(tx.error ?? new Error('事务失败'));
+    });
   }
 
   function txDriver(tx: IDBTransaction): Driver {
@@ -119,12 +142,20 @@ export function idbDriver(): Driver {
     async transact<R>(stores: StoreName[], fn: (tx: Driver) => Promise<R>): Promise<R> {
       const db = await open();
       const tx = db.transaction([...new Set(stores)], 'readwrite');
-      const done = new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error ?? new Error('事务中止'));
-        tx.onerror = () => reject(tx.error ?? new Error('事务失败'));
-      });
-      const result = await fn(txDriver(tx));
+      const done = txDone(tx);
+      let result: R;
+      try {
+        result = await fn(txDriver(tx));
+      } catch (e) {
+        // 回调失败：显式中止事务，保证此前请求不落盘；吞掉 abort 引起的 done 拒绝
+        try {
+          tx.abort();
+        } catch {
+          /* 事务可能已结束 */
+        }
+        await done.catch(() => {});
+        throw e;
+      }
       await done;
       return result;
     },

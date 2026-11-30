@@ -224,6 +224,20 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 }
 .mgmt-list .ops { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
+.storage-error {
+  background: #3a2426;
+  border: 1px solid var(--danger);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Toast */
 .toasts {
   position: fixed;
