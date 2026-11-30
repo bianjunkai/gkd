@@ -11,6 +11,9 @@ Authoritative documents, in reading order:
 | `README.md` | Actual run commands, configuration, and current limitations |
 | `docs/MVP验收记录.md` | What has been verified, with evidence, and what has not |
 | `docs/实现决策.md` | Tradeoffs actually taken in the code vs. the PRD blueprint |
+| `归刻-认知卸载-PRD.md` | 新方向（认知卸载）需求；原 GTD PRD 继续描述现有版本 |
+| `归刻-认知卸载-整体设计.md` | 新方向页面、管线、状态机与存储设计 |
+| `docs/认知卸载-切片A-实现记录.md` | 新方向切片 A 的实现决策与验证记录（`apps/pwa/`） |
 
 When code and documents disagree, **the code is the fact and the documents are the bug** — update the document in the same change. See "Documentation Currency" below.
 
