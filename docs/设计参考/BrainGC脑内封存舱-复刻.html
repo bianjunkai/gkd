@@ -150,7 +150,7 @@ body {
       分拣与执行
     </button>
     <button id="tab-immunity" class="py-2 text-xs font-medium rounded-lg transition-all text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5">
-      <span>抗性面板</span>
+      <span>情绪密封罐</span>
       <span id="nav-immunity-badge" class="px-1.5 py-0.5 text-[10px] rounded-md bg-tealMuted/15 text-tealMuted font-semibold">4</span>
     </button>
   </nav>
@@ -163,7 +163,7 @@ body {
     <!-- Demo Hint Banner -->
     <div id="demo-hint" class="hidden bg-klein/10 border border-klein/25 rounded-xl px-3.5 py-2.5 flex items-start justify-between gap-3 animate-fade-in">
       <p class="text-xs text-slate-300 leading-relaxed">
-        💡 试试直接勾选<span class="text-klein font-medium">【下午去投标】</span>，体验休眠任务自动唤醒 + 密封罐粒子粉碎动效
+        💡 试试直接勾选<span class="text-klein font-medium">【下午去投标】</span>——任务完成，罐里相关的两条心事随之放下；把罐放空，看它碎掉
       </p>
       <button id="btn-close-hint" class="text-slate-400 hover:text-slate-200 p-0.5 shrink-0">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -302,30 +302,29 @@ body {
   </main>
 
   <!-- ========================================== -->
-  <!-- VIEW 2: 抗性面板 (Immunity Panel) -->
+  <!-- VIEW 2: 情绪密封罐（全局唯一） -->
   <!-- ========================================== -->
   <main id="view-immunity" class="hidden flex-1 flex-col gap-5">
-    <div class="bg-card border border-borderSubtle rounded-2xl p-4">
-      <h2 class="text-xs font-semibold text-slate-300 mb-1.5">什么是抗性？</h2>
-      <p class="text-[11px] text-slate-500 leading-relaxed">
-        同一个烦恼反复在心里预演，并不会解决问题，但每当你「想起它却没有被它带走」一次，对它的抗性就会累积一点。抗性满格时，这个烦恼就再也压不住你了——它会变成一个可以被彻底销毁的空罐子。
-      </p>
+    <div id="jar-vessel" class="bg-card border border-borderSubtle rounded-2xl p-6 flex flex-col items-center gap-3 text-center">
+      <span class="text-5xl">🏺</span>
+      <p id="jar-status" class="text-xs text-slate-300">密封中</p>
+      <p class="text-[10px] text-slate-500 leading-relaxed max-w-[260px]">内容已黑盒。放下条件满足时才会揭示；罐空的那一刻，它会碎掉。</p>
     </div>
 
     <div class="flex items-center justify-between px-1">
       <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
-        <span>密封罐</span>
-        <span id="jar-count" class="px-1.5 py-0.5 rounded-md bg-card border border-borderSubtle text-slate-300 text-[10px]">0</span>
+        <span>心事条目</span>
+        <span id="worry-count" class="px-1.5 py-0.5 rounded-md bg-card border border-borderSubtle text-slate-300 text-[10px]">0</span>
       </h2>
-      <span class="text-[11px] text-slate-500">内容已黑盒化 · 不可回看</span>
+      <span class="text-[11px] text-slate-500">匿名展示 · 不含内容</span>
     </div>
 
-    <div id="jar-list" class="flex flex-col gap-2.5"></div>
-    <div id="jar-empty" class="hidden flex-1 flex flex-col items-center justify-center gap-3 py-14 animate-fade-in">
+    <div id="worry-list" class="flex flex-col gap-2.5"></div>
+    <div id="worry-empty" class="hidden flex-1 flex flex-col items-center justify-center gap-3 py-14 animate-fade-in">
       <div class="w-14 h-14 rounded-2xl bg-card border border-borderSubtle flex items-center justify-center">
-        <span class="text-xl opacity-40">🏺</span>
+        <span class="text-xl opacity-40">🫧</span>
       </div>
-      <p class="text-xs text-slate-500">没有正在封存的烦恼</p>
+      <p class="text-xs text-slate-500">密封罐空着 · 轻装上阵</p>
     </div>
   </main>
 </div>
@@ -363,16 +362,17 @@ function demoState() {
     tagPool: ['投标', '邮件', '复诊', '报价', '客户'],
     tasks: [
       { id: 't1', title: '回传投标确认邮件给老周', type: 'active', deadline: now + 40 * 3600e3, tags: ['投标', '邮件'] },
-      { id: 't2', title: '下午去投标', type: 'dormant', wakeAt: now + 90e3, jarId: 'j1' },
+      { id: 't2', title: '下午去投标', type: 'dormant', wakeAt: now + 90e3 },
     ],
-    jars: [
-      { id: 'j1', exposures: 4, immunity: 72, dueAt: null, taskId: 't2', expired: false,
-        worries: ['担心投标报价填错一项就废标', '怕下午陈述环节被评委问倒', '一想到结果没出心里就发紧'] },
-      { id: 'j2', exposures: 2, immunity: 35, dueAt: now - 60e3, taskId: null, expired: true,
-        worries: ['怕客户看到报价直接不回消息', '担心同行报了更低价抢单'] },
-      { id: 'j3', exposures: 1, immunity: 15, dueAt: null, taskId: null, expired: false,
-        worries: ['怕讲到技术细节时被打断答不上来'] },
-    ],
+    // 全局唯一的情绪密封罐：心事逐条存入，各自按条件放下，罐空即碎
+    jar: {
+      worries: [
+        { id: 'w1', text: '担心投标报价填错一项就废标', dueAt: null, taskId: 't2', expired: false },
+        { id: 'w2', text: '怕下午陈述环节被评委问倒', dueAt: null, taskId: 't2', expired: false },
+        { id: 'w3', text: '怕客户看到报价直接不回消息', dueAt: now - 60e3, taskId: null, expired: true },
+        { id: 'w4', text: '怕讲到技术细节时被打断答不上来', dueAt: null, taskId: null, expired: false },
+      ],
+    },
   };
 }
 
@@ -398,21 +398,25 @@ function render() {
   // tabs
   const activeCount = state.tasks.filter((t) => t.type === 'active').length;
   const dormantCount = state.tasks.filter((t) => t.type === 'dormant').length;
+  const jarWorries = state.jar.worries;
   $('active-count').textContent = activeCount;
   $('dormant-count').textContent = dormantCount;
-  $('nav-immunity-badge').textContent = state.jars.length;
-  $('jar-count').textContent = state.jars.length;
+  $('nav-immunity-badge').textContent = jarWorries.length;
+  $('worry-count').textContent = jarWorries.length;
+  $('jar-status').textContent = jarWorries.length
+    ? `密封中 · ${jarWorries.length} 条心事`
+    : '空罐 · 轻装上阵';
 
   // hint
   $('demo-hint').classList.toggle('hidden', !state.hint);
 
   // expired banner
-  const expired = state.jars.filter((j) => j.expired);
+  const expired = jarWorries.filter((w) => w.expired);
   $('expired-banner').classList.toggle('hidden', expired.length === 0);
   $('expired-banner-text').textContent =
     expired.length === 1
-      ? '有 1 个密封罐已到期，点击销毁释放内存'
-      : `有 ${expired.length} 个密封罐已到期，点击销毁释放内存`;
+      ? '罐里有 1 条心事到了约定时间，点击放下'
+      : `罐里有 ${expired.length} 条心事到了约定时间，点击放下`;
 
   // active list
   const actives = state.tasks.filter((t) => t.type === 'active');
@@ -438,12 +442,15 @@ function render() {
     });
   });
 
-  // jars
-  const jarList = $('jar-list');
-  jarList.innerHTML = state.jars.map((j, i) => jarCard(j, i)).join('');
-  $('jar-empty').classList.toggle('hidden', state.jars.length > 0);
-  jarList.querySelectorAll('[data-jar-check]').forEach((el) => {
-    el.addEventListener('click', () => destroyJar(el.dataset.jarCheck));
+  // 情绪密封罐（唯一）：匿名心事条目
+  const worryList = $('worry-list');
+  worryList.innerHTML = jarWorries.map((w, i) => worryCard(w, i)).join('');
+  $('worry-empty').classList.toggle('hidden', jarWorries.length > 0);
+  worryList.querySelectorAll('[data-release]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const w = state.jar.worries.find((x) => x.id === el.dataset.release);
+      if (w) releaseWorries([w]);
+    });
   });
 }
 
@@ -514,31 +521,27 @@ function dormantCard(t) {
   </div>`;
 }
 
-function jarCard(j, idx) {
+function worryCard(w, idx) {
   const num = String(idx + 1).padStart(2, '0');
+  let cond;
+  if (w.expired) cond = `<span class="text-tealMuted font-semibold">到约定时间了 · 可放下</span>`;
+  else if (w.dueAt) cond = `<span class="text-slate-500">${fmt(w.dueAt)} 可放下</span>`;
+  else if (w.taskId) {
+    const task = state.tasks.find((t) => t.id === w.taskId);
+    cond = `<span class="text-blue-300">完成「${task ? task.title : '关联任务'}」后放下</span>`;
+  } else cond = `<span class="text-slate-500">随时可放下</span>`;
   return `
-  <div class="bg-card border ${j.expired ? 'border-tealMuted/50' : 'border-borderSubtle'} rounded-xl px-3.5 py-3.5 animate-fade-in">
-    <div class="flex items-center gap-3">
-      <input type="checkbox" class="jar-check" data-jar-check="${j.id}" title="销毁" />
-      <div class="flex-1 min-w-0">
-        <div class="flex items-center justify-between gap-2">
-          <p class="text-sm text-slate-300 flex items-center gap-1.5">
-            <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-            </svg>
-            密封罐 #${num} · 已封存
-          </p>
-          <span class="text-[10px] shrink-0 ${j.expired ? 'text-tealMuted font-semibold' : 'text-slate-500'}">
-            ${j.expired ? '已到期 · 可销毁' : j.dueAt ? `${fmt(j.dueAt)} 到期` : '无期限'}
-          </span>
-        </div>
-        <p class="text-[10px] text-slate-600 mt-1 italic">内容已黑盒 · 仅销毁时揭示</p>
-        <div class="immunity-bar mt-2.5">
-          <div class="immunity-fill" style="width:${j.immunity}%"></div>
-        </div>
-        <p class="text-[10px] text-slate-500 mt-1.5">抗性 ${j.immunity}% · 已平静暴露 ${j.exposures} 次</p>
-      </div>
+  <div class="bg-card border ${w.expired ? 'border-tealMuted/50' : 'border-borderSubtle'} rounded-xl px-3.5 py-3 flex items-center gap-3 animate-fade-in">
+    <div class="flex-1 min-w-0">
+      <p class="text-sm text-slate-300 flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+        </svg>
+        心事 #${num}
+      </p>
+      <p class="text-[10px] mt-1">${cond}</p>
     </div>
+    <button data-release="${w.id}" class="text-[10px] px-2.5 py-1.5 rounded-lg border border-tealMuted/40 text-teal-300 hover:bg-tealMuted/10 transition-colors shrink-0">放下</button>
   </div>`;
 }
 
@@ -585,33 +588,31 @@ function completeTask(id) {
   cards.forEach((c) => c.closest('.task-item').classList.add('task-completing'));
   setTimeout(() => {
     state.tasks = state.tasks.filter((x) => x.id !== id);
-    // 唤醒语义：完成休眠任务 → 结算关联罐 → 粒子粉碎
-    if (t.jarId) {
-      const jar = state.jars.find((j) => j.id === t.jarId);
-      if (jar) {
-        jar.immunity = Math.min(100, jar.immunity + 28);
-        jar.exposures += 1;
-        if (jar.immunity >= 100 || jar.expired) {
-          state.jars = state.jars.filter((j) => j.id !== jar.id);
-          render();
-          playRitual({ worries: jar.worries });
-          return;
-        }
-        toast('一个密封罐抗性 +28%，尚未满格，继续封存');
-      }
-    } else {
-      toast('已完成 · 内存已清');
+    // 释放语义：完成关联任务 → 罐内以该任务为放下条件的心事一起揭示
+    const linked = state.jar.worries.filter((w) => w.taskId === id);
+    if (linked.length) {
+      releaseWorries(linked);
+      return;
     }
+    toast('已完成 · 内存已清');
     render();
   }, 350);
 }
 
-function destroyJar(id) {
-  const jar = state.jars.find((j) => j.id === id);
-  if (!jar) return;
-  state.jars = state.jars.filter((j) => j.id !== id);
+/**
+ * 放下心事：揭示原文并移出罐（结算即清理正文）。
+ * 罐空的那一刻 → 整罐粉碎（粒子动效）。
+ */
+function releaseWorries(worries) {
+  const ids = new Set(worries.map((w) => w.id));
+  state.jar.worries = state.jar.worries.filter((w) => !ids.has(w.id));
+  const emptied = state.jar.worries.length === 0;
   render();
-  playRitual({ worries: jar.worries });
+  playRitual({
+    worries: worries.map((w) => w.text),
+    burst: emptied,
+    text: emptied ? '密封罐已空 · 全部放下了' : null,
+  });
 }
 
 // 分拣流
@@ -697,9 +698,8 @@ function commitCannot(type) {
     state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 72 * 3600e3 });
     toast('已转入休眠 · 默认 3 天后唤醒（可改时间，但不得早于 48h）');
   } else {
-    state.jars.push({ id: 'j' + Date.now(), exposures: 0, immunity: 5, dueAt: Date.now() + 60e3, taskId: null, expired: false,
-      worries: [title] });
-    toast('已装入密封罐 · 黑盒封存，销毁时才会揭示');
+    state.jar.worries.push({ id: 'w' + Date.now(), text: title, dueAt: Date.now() + 60e3, taskId: null, expired: false });
+    toast('已存入情绪密封罐 · 黑盒封存，放下时才会揭示');
     switchTab('immunity');
   }
   input.value = '';
@@ -727,14 +727,8 @@ $('tab-immunity').addEventListener('click', () => switchTab('immunity'));
 // 其他控件
 $('btn-close-hint').addEventListener('click', () => { state.hint = false; $('demo-hint').classList.add('hidden'); });
 $('expired-banner').addEventListener('click', () => {
-  const expired = state.jars.filter((j) => j.expired);
-  state.jars = state.jars.filter((j) => !j.expired);
-  render();
-  const merged = expired.flatMap((j) => j.worries || []);
-  playRitual({
-    text: expired.length > 1 ? `${expired.length} 个烦恼已销毁` : null,
-    worries: merged,
-  });
+  const expired = state.jar.worries.filter((w) => w.expired);
+  if (expired.length) releaseWorries(expired);
 });
 $('btn-toggle-dormant').addEventListener('click', () => {
   const list = $('dormant-list');
@@ -779,23 +773,26 @@ function playRitual(opts = {}) {
   const W = overlay.clientWidth;
   const H = overlay.clientHeight;
 
+  // 只有罐空（整罐粉碎）才放粒子；单条放下只做揭示
   const cx = W / 2, cy = H / 2 - 40;
   const colors = ['#14B8A6', '#3B82F6', '#7DD3FC', '#99F6E4', '#5EEAD4'];
   const shards = [];
-  for (let i = 0; i < 70; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const speed = 1.2 + Math.random() * 4.5;
-    shards.push({
-      x: cx + (Math.random() - 0.5) * 30,
-      y: cy + (Math.random() - 0.5) * 30,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 2.2,
-      size: 1.5 + Math.random() * 4,
-      color: colors[(Math.random() * colors.length) | 0],
-      rot: Math.random() * Math.PI,
-      vr: (Math.random() - 0.5) * 0.3,
-      life: 1,
-    });
+  if (opts.burst) {
+    for (let i = 0; i < 70; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.2 + Math.random() * 4.5;
+      shards.push({
+        x: cx + (Math.random() - 0.5) * 30,
+        y: cy + (Math.random() - 0.5) * 30,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 2.2,
+        size: 1.5 + Math.random() * 4,
+        color: colors[(Math.random() * colors.length) | 0],
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 0.3,
+        life: 1,
+      });
+    }
   }
 
   let start = null;
@@ -819,9 +816,11 @@ function playRitual(opts = {}) {
       ctx.fillRect(-s.size / 2, -s.size / 2, s.size, s.size * 1.4);
       ctx.restore();
     }
-    // 罐子随进度碎裂消失
-    jar.style.opacity = String(Math.max(0, 1 - t * 2.2));
-    jar.style.transform = `scale(${Math.max(0.4, 1 - t * 0.8)}) rotate(${t * 24}deg)`;
+    // 罐子随进度碎裂消失（仅整罐粉碎时）
+    if (opts.burst) {
+      jar.style.opacity = String(Math.max(0, 1 - t * 2.2));
+      jar.style.transform = `scale(${Math.max(0.4, 1 - t * 0.8)}) rotate(${t * 24}deg)`;
+    }
     if (t > 0.45) {
       text.style.opacity = '1';
       worriesBox.style.opacity = '1';
@@ -855,9 +854,9 @@ setInterval(() => {
       toast(`休眠唤醒：${t.title}`);
     }
   }
-  for (const j of state.jars) {
-    if (j.dueAt && j.dueAt <= Date.now() && !j.expired) {
-      j.expired = true;
+  for (const w of state.jar.worries) {
+    if (w.dueAt && w.dueAt <= Date.now() && !w.expired) {
+      w.expired = true;
       changed = true;
     }
   }
