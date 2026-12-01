@@ -366,11 +366,11 @@ function demoState() {
       { id: 't2', title: '下午去投标', type: 'dormant', wakeAt: now + 90e3, jarId: 'j1' },
     ],
     jars: [
-      { id: 'j1', label: '投标焦虑', exposures: 4, immunity: 72, dueAt: null, taskId: 't2', expired: false,
+      { id: 'j1', exposures: 4, immunity: 72, dueAt: null, taskId: 't2', expired: false,
         worries: ['担心投标报价填错一项就废标', '怕下午陈述环节被评委问倒', '一想到结果没出心里就发紧'] },
-      { id: 'j2', label: '怕客户嫌报价高', exposures: 2, immunity: 35, dueAt: now - 60e3, taskId: null, expired: true,
+      { id: 'j2', exposures: 2, immunity: 35, dueAt: now - 60e3, taskId: null, expired: true,
         worries: ['怕客户看到报价直接不回消息', '担心同行报了更低价抢单'] },
-      { id: 'j3', label: '担心周五评审卡壳', exposures: 1, immunity: 15, dueAt: null, taskId: null, expired: false,
+      { id: 'j3', exposures: 1, immunity: 15, dueAt: null, taskId: null, expired: false,
         worries: ['怕讲到技术细节时被打断答不上来'] },
     ],
   };
@@ -411,8 +411,8 @@ function render() {
   $('expired-banner').classList.toggle('hidden', expired.length === 0);
   $('expired-banner-text').textContent =
     expired.length === 1
-      ? '有 1 个封存烦恼已到期，点击彻底销毁释放内存'
-      : `有 ${expired.length} 个封存烦恼已到期，点击彻底销毁释放内存`;
+      ? '有 1 个密封罐已到期，点击销毁释放内存'
+      : `有 ${expired.length} 个密封罐已到期，点击销毁释放内存`;
 
   // active list
   const actives = state.tasks.filter((t) => t.type === 'active');
@@ -440,7 +440,7 @@ function render() {
 
   // jars
   const jarList = $('jar-list');
-  jarList.innerHTML = state.jars.map(jarCard).join('');
+  jarList.innerHTML = state.jars.map((j, i) => jarCard(j, i)).join('');
   $('jar-empty').classList.toggle('hidden', state.jars.length > 0);
   jarList.querySelectorAll('[data-jar-check]').forEach((el) => {
     el.addEventListener('click', () => destroyJar(el.dataset.jarCheck));
@@ -514,18 +514,25 @@ function dormantCard(t) {
   </div>`;
 }
 
-function jarCard(j) {
+function jarCard(j, idx) {
+  const num = String(idx + 1).padStart(2, '0');
   return `
   <div class="bg-card border ${j.expired ? 'border-tealMuted/50' : 'border-borderSubtle'} rounded-xl px-3.5 py-3.5 animate-fade-in">
     <div class="flex items-center gap-3">
       <input type="checkbox" class="jar-check" data-jar-check="${j.id}" title="销毁" />
       <div class="flex-1 min-w-0">
         <div class="flex items-center justify-between gap-2">
-          <p class="text-sm text-slate-100 truncate">${j.label}</p>
+          <p class="text-sm text-slate-300 flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+            密封罐 #${num} · 已封存
+          </p>
           <span class="text-[10px] shrink-0 ${j.expired ? 'text-tealMuted font-semibold' : 'text-slate-500'}">
             ${j.expired ? '已到期 · 可销毁' : j.dueAt ? `${fmt(j.dueAt)} 到期` : '无期限'}
           </span>
         </div>
+        <p class="text-[10px] text-slate-600 mt-1 italic">内容已黑盒 · 仅销毁时揭示</p>
         <div class="immunity-bar mt-2.5">
           <div class="immunity-fill" style="width:${j.immunity}%"></div>
         </div>
@@ -590,7 +597,7 @@ function completeTask(id) {
           playRitual({ worries: jar.worries });
           return;
         }
-        toast(`「${jar.label}」抗性 +28%，尚未满格，继续封存`);
+        toast('一个密封罐抗性 +28%，尚未满格，继续封存');
       }
     } else {
       toast('已完成 · 内存已清');
@@ -690,8 +697,9 @@ function commitCannot(type) {
     state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 72 * 3600e3 });
     toast('已转入休眠 · 默认 3 天后唤醒（可改时间，但不得早于 48h）');
   } else {
-    state.jars.push({ id: 'j' + Date.now(), label: title.slice(0, 12), exposures: 0, immunity: 5, dueAt: Date.now() + 60e3, taskId: null, expired: false });
-    toast('已装入密封罐 · 黑盒封存');
+    state.jars.push({ id: 'j' + Date.now(), exposures: 0, immunity: 5, dueAt: Date.now() + 60e3, taskId: null, expired: false,
+      worries: [title] });
+    toast('已装入密封罐 · 黑盒封存，销毁时才会揭示');
     switchTab('immunity');
   }
   input.value = '';
