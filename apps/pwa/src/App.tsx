@@ -1,820 +1,496 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { idbDriver } from './db';
-import { analyzeInput, extractTitle } from './pipeline';
-import { AppStore, UNDO_WINDOW_MS, uid } from './store';
-import type { CaptureDraft, ReleaseEvent, SealedJar, Todo } from './types';
+import { AppStore, UNDO_WINDOW_MS, uid, type CommitResult } from './store';
+import type { CaptureDraft, JarEntry, ReleaseReason, Todo } from './types';
+import { useNowTick, useReduceMotion } from './lib/hooks';
+import { HomeView } from './components/HomeView';
+import { SubPage } from './components/SubPage';
+import { JarView } from './components/JarView';
+import { DormantView } from './components/DormantView';
+import { SettingsView } from './components/SettingsView';
+import { ResultSheet } from './components/ResultSheet';
+import { TaskSheet } from './components/TaskSheet';
+import { EntrySheet } from './components/EntrySheet';
+import { ReleaseCard } from './components/ReleaseCard';
+import { ActionSheet, ConfirmDialog } from './components/Sheet';
+import { Toasts, type ToastItem } from './components/Toasts';
+import type { Candidate } from './components/editors';
 
-const store = new AppStore(idbDriver());
+const defaultStore = new AppStore(idbDriver());
 
-// ---------- 时间工具 ----------
+// 放下时交还的原文只在内存里留到揭示卡显示为止，不进事件、日志或存储。
+const revealTexts = new Map<string, string>();
 
-function fmtDT(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+type View = 'home' | 'jar' | 'dormant' | 'settings';
+
+type Overlay =
+  | { type: 'result'; draft: CaptureDraft }
+  | { type: 'task'; task: Todo; mode: 'edit' | 'sleep' }
+  | { type: 'taskMenu'; task: Todo }
+  | { type: 'nav' }
+  | { type: 'entry'; entry: JarEntry }
+  | { type: 'confirm'; title: string; message: string; confirmLabel: string; run: () => Promise<void> | void };
+
+interface RevealState {
+  texts: string[];
+  reason: ReleaseReason | null;
+  /** 揭示卡关闭时要消费的反馈事件 */
+  eventIds: string[];
+  undo: (() => Promise<void>) | null;
+  undoUntil: number | null;
 }
 
-function toInputValue(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-function fromInputValue(v: string): number | null {
-  if (!v) return null;
-  const ts = new Date(v).getTime();
-  return Number.isNaN(ts) ? null : ts;
-}
-
-function useReduceMotion(): [boolean, (v: boolean) => void] {
-  const [val, setVal] = useState<boolean>(() => {
-    const saved = localStorage.getItem('gkd-reduce-motion');
-    if (saved !== null) return saved === '1';
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
-  const set = useCallback((v: boolean) => {
-    setVal(v);
-    localStorage.setItem('gkd-reduce-motion', v ? '1' : '0');
-  }, []);
-  return [val, set];
-}
-
-// ---------- Toast ----------
-
-interface Toast {
-  id: string;
-  text: string;
-  action?: { label: string; run: () => void };
-  ttl: number;
-}
-
-function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: string) => void }) {
-  return (
-    <div className="toasts" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className="toast">
-          <span>{t.text}</span>
-          {t.action && (
-            <button
-              className="toast-action"
-              onClick={() => {
-                t.action!.run();
-                dismiss(t.id);
-              }}
-            >
-              {t.action.label}
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ---------- 结果卡 ----------
-
-interface Plan {
-  todo: { on: boolean; title: string; later: boolean; wakeAt: number | null; wakeEstimated: boolean };
-  jar: { on: boolean; releaseType: 'TIME' | 'NONE'; dueAt: number | null };
-}
-
-function planLines(plan: Plan, wakeLabel: string | null): string[] {
-  const lines: string[] = [];
-  if (plan.todo.on) {
-    if (!plan.todo.later) lines.push(`现在做：${plan.todo.title}`);
-    else if (plan.todo.wakeAt !== null) {
-      const est = plan.todo.wakeEstimated && wakeLabel ? wakeLabel : fmtDT(plan.todo.wakeAt);
-      lines.push(`${est}浮出：${plan.todo.title}`);
-    } else lines.push(`晚点做：${plan.todo.title}（未设浮出时间）`);
-  }
-  if (plan.jar.on) {
-    lines.push(
-      plan.jar.releaseType === 'TIME' && plan.jar.dueAt !== null
-        ? `已封存：${fmtDT(plan.jar.dueAt)} 释放`
-        : '已封存：先存着，不设期限',
-    );
-  }
-  return lines;
-}
-
-// ---------- 分流面板（两层手动兜底） ----------
-
-function RouteSheet({
-  draft,
-  onDone,
-  onKeep,
-}: {
-  draft: CaptureDraft;
-  onDone: (result: CommitOutcome) => void;
-  onKeep: () => void;
-}) {
-  const hint = useMemoHint(draft.text);
-  const [committing, setCommitting] = useState(false);
-  const [plan, setPlan] = useState<Plan>({
-    todo: {
-      // 只有存在不含担忧词的行动候选短句时才预选；标题留空要求用户填写
-      on: extractTitle(draft.text) !== '',
-      title: extractTitle(draft.text),
-      later: hint.wakeHint !== null,
-      wakeAt: hint.wakeHint?.at ?? null,
-      wakeEstimated: hint.wakeHint !== null,
-    },
-    jar: { on: hint.worry, releaseType: 'NONE', dueAt: null },
-  });
-
-  const canCommit =
-    !committing &&
-    ((plan.todo.on && plan.todo.title.trim()) || plan.jar.on);
-  const lines = planLines(plan, hint.wakeLabel);
-
-  async function confirm() {
-    if (!canCommit) return;
-    setCommitting(true);
-    try {
-      const todos =
-        plan.todo.on && plan.todo.title.trim()
-          ? [{
-              title: plan.todo.title.trim(),
-              later: plan.todo.later,
-              wakeAt: plan.todo.later ? plan.todo.wakeAt : null,
-              wakeEstimated: plan.todo.later ? plan.todo.wakeEstimated : false,
-            }]
-          : [];
-      const jars = plan.jar.on
-        ? [{
-            text: draft.text,
-            summary: plan.jar.releaseType === 'TIME' && plan.jar.dueAt !== null
-              ? `按时间 ${fmtDT(plan.jar.dueAt)} 释放`
-              : '不设期限',
-            releaseType: plan.jar.releaseType,
-            dueAt: plan.jar.dueAt,
-          }]
-        : [];
-      const result = await store.commit(draft.id, { todos, jars });
-      onDone({ result, sealedText: plan.jar.on });
-    } finally {
-      setCommitting(false);
-    }
-  }
-
-  return (
-    <div className="sheet-mask">
-      <div className="sheet" role="dialog" aria-label="分流">
-        <div className="sheet-block">
-          <label className="switch-row">
-            <input
-              type="checkbox"
-              checked={plan.todo.on}
-              onChange={(e) => setPlan((p) => ({ ...p, todo: { ...p.todo, on: e.target.checked } }))}
-            />
-            <span>里面有能做的事</span>
-          </label>
-          {plan.todo.on && (
-            <div className="sheet-sub">
-              <input
-                className="title-input"
-                value={plan.todo.title}
-                placeholder={plan.todo.title ? undefined : '要做什么（一句可执行的话，需自行填写）'}
-                onChange={(e) => setPlan((p) => ({ ...p, todo: { ...p.todo, title: e.target.value } }))}
-              />
-              {!plan.todo.title.trim() && (
-                <p className="hint">输入里没有明确的行动，请写下要做的一步；担忧原文不会自动变成任务。</p>
-              )}
-              <div className="radio-row">
-                <label>
-                  <input
-                    type="radio"
-                    name="later"
-                    checked={!plan.todo.later}
-                    onChange={() => setPlan((p) => ({ ...p, todo: { ...p.todo, later: false } }))}
-                  />
-                  现在能做
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="later"
-                    checked={plan.todo.later}
-                    onChange={() => setPlan((p) => ({ ...p, todo: { ...p.todo, later: true } }))}
-                  />
-                  晚点做
-                </label>
-              </div>
-              {plan.todo.later && (
-                <div className="wake-row">
-                  <input
-                    type="datetime-local"
-                    value={plan.todo.wakeAt !== null ? toInputValue(plan.todo.wakeAt) : ''}
-                    onChange={(e) =>
-                      setPlan((p) => ({
-                        ...p,
-                        todo: { ...p.todo, wakeAt: fromInputValue(e.target.value), wakeEstimated: false },
-                      }))
-                    }
-                  />
-                  <button
-                    className="ghost"
-                    onClick={() => setPlan((p) => ({ ...p, todo: { ...p.todo, wakeAt: null, wakeEstimated: false } }))}
-                  >
-                    不设时间
-                  </button>
-                  {plan.todo.wakeEstimated && plan.todo.wakeAt !== null && (
-                    <span className="hint">按「{hint.wakeLabel}」预计，可修改</span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="sheet-block">
-          <label className="switch-row">
-            <input
-              type="checkbox"
-              checked={plan.jar.on}
-              onChange={(e) => setPlan((p) => ({ ...p, jar: { ...p.jar, on: e.target.checked } }))}
-            />
-            <span>里面有放不下的担忧，先封存</span>
-          </label>
-          {plan.jar.on && (
-            <div className="sheet-sub">
-              <div className="radio-row">
-                <label>
-                  <input
-                    type="radio"
-                    name="rt"
-                    checked={plan.jar.releaseType === 'NONE'}
-                    onChange={() => setPlan((p) => ({ ...p, jar: { ...p.jar, releaseType: 'NONE', dueAt: null } }))}
-                  />
-                  不设期限
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="rt"
-                    checked={plan.jar.releaseType === 'TIME'}
-                    onChange={() => setPlan((p) => ({ ...p, jar: { ...p.jar, releaseType: 'TIME', dueAt: p.jar.dueAt ?? Date.now() + 86400000 } }))}
-                  />
-                  按时间释放
-                </label>
-              </div>
-              {plan.jar.releaseType === 'TIME' && (
-                <input
-                  type="datetime-local"
-                  value={plan.jar.dueAt !== null ? toInputValue(plan.jar.dueAt) : ''}
-                  onChange={(e) => setPlan((p) => ({ ...p, jar: { ...p.jar, dueAt: fromInputValue(e.target.value) } }))}
-                />
-              )}
-              <p className="hint">封存后原文不再出现；入罐 10 秒内可撤销。</p>
-            </div>
-          )}
-        </div>
-
-        <div className="result-card">
-          {lines.length === 0 ? <span className="hint">选择要放置的内容</span> : lines.map((l) => <div key={l}>{l}</div>)}
-        </div>
-
-        <div className="sheet-actions">
-          <button className="ghost" onClick={onKeep}>
-            先放着
-          </button>
-          <button disabled={!canCommit} onClick={confirm}>
-            确认放置
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function useMemoHint(text: string) {
-  // analyzeInput 是纯函数，直接调用即可（无需 memo）
-  return analyzeInput(text);
-}
-
-// ---------- 释放反馈 ----------
-
-function ReleaseOverlay({
-  events,
-  reduceMotion,
-  onDone,
-}: {
-  events: ReleaseEvent[];
-  reduceMotion: boolean;
-  onDone: () => void;
-}) {
-  const [breaking, setBreaking] = useState(false);
-  // onDone 与 reduceMotion 存 ref：计时器只在挂起时设置一次，
-  // 不因父组件重渲染（如 toast 变化）重置或重复安排。
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setBreaking(true), 60);
-    const close = window.setTimeout(() => doneRef.current(), reduceMotion ? 1600 : 3200);
-    return () => {
-      window.clearTimeout(t);
-      window.clearTimeout(close);
-    };
-  }, []);
-
-  const text =
-    events[0].reasonCode === 'TIME' || events[0].reasonCode === 'CATCHUP'
-      ? '已按约定释放'
-      : '结果已确认。这段等待，可以放下了';
-
-  return (
-    <div className={`overlay ${reduceMotion ? 'calm' : ''}`} onClick={onDone}>
-      <div className={`jar-wrap ${breaking ? 'break' : ''}`}>
-        <span className="jar-body">🏺</span>
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <span
-            key={i}
-            className="shard"
-            style={{ '--tx': `${Math.cos((i / 6) * Math.PI * 2) * 70}px`, '--ty': `${Math.sin((i / 6) * Math.PI * 2) * 54 - 30}px`, '--rot': `${(i % 2 === 0 ? 1 : -1) * 160}deg` } as CSSProperties}
-          />
-        ))}
-      </div>
-      <p className="overlay-text">{text}</p>
-      {events.length > 1 && <p className="hint">合并了 {events.length} 条到期提醒</p>}
-      <button className="ghost skip" onClick={onDone}>
-        跳过
-      </button>
-    </div>
-  );
-}
-
-// ---------- 首页 ----------
-
-function Home({
-  todos,
-  onCapture,
-  onComplete,
-  onReschedule,
-  onEdit,
-  onCancel,
-}: {
-  todos: Todo[];
-  onCapture: (text: string) => Promise<boolean>;
-  onComplete: (t: Todo) => void;
-  onReschedule: (t: Todo) => void;
-  onEdit: (t: Todo) => void;
-  onCancel: (t: Todo) => void;
-}) {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  return (
-    <div className="home">
-      <form
-        className="capture"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!text.trim() || sending) return;
-          setSending(true);
-          // 先落本地草稿，成功才清空输入（失败不丢字）
-          const ok = await onCapture(text.trim());
-          setSending(false);
-          if (ok) setText('');
-        }}
-      >
-        <textarea
-          value={text}
-          placeholder="写下一句话"
-          rows={2}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <button type="submit" disabled={!text.trim() || sending}>
-          {sending ? '保存中…' : '放进来'}
-        </button>
-      </form>
-
-      {todos.length === 0 ? (
-        <p className="empty">现在没有需要做的事</p>
-      ) : (
-        <ul className="queue">
-          {todos.map((t) => (
-            <li key={t.id} className="queue-item">
-              <button
-                className="check"
-                aria-label={`完成：${t.title}`}
-                onClick={() => onComplete(t)}
-              />
-              <span className="title">{t.title}</span>
-              <span className="ops">
-                <button className="ghost sm" onClick={() => onEdit(t)}>
-                  改
-                </button>
-                <button className="ghost sm" onClick={() => onReschedule(t)}>
-                  休眠
-                </button>
-                <button className="ghost sm" onClick={() => onCancel(t)}>
-                  取消
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ---------- 设置：休眠管理 / 封存规则管理 / 隐私 ----------
-
-function Settings({
-  dormant,
-  jars,
-  drafts,
-  reduceMotion,
-  setReduceMotion,
-  onChanged,
-  onWoken,
-  onRelease,
-  onToast,
-  onOpenDraft,
-}: {
-  dormant: Todo[];
-  jars: SealedJar[];
-  drafts: CaptureDraft[];
-  reduceMotion: boolean;
-  setReduceMotion: (v: boolean) => void;
-  onChanged: () => void;
-  onWoken: (titles: string[]) => void;
-  onRelease: (jar: SealedJar) => void;
-  onToast: (text: string) => void;
-  onOpenDraft: (d: CaptureDraft) => void;
-}) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [confirmClear, setConfirmClear] = useState(0);
-
-  async function jarOp(fn: () => Promise<unknown>, msg: string) {
-    await fn();
-    onToast(msg);
-    onChanged();
-  }
-
-  return (
-    <div className="settings">
-      <h2>休眠任务</h2>
-      {dormant.length === 0 ? (
-        <p className="hint">没有休眠中的事项</p>
-      ) : (
-        <ul className="mgmt-list">
-          {dormant.map((t) => (
-            <li key={t.id}>
-              <span className="title">{t.title}</span>
-              <span className="hint">{t.wakeAt !== null ? `${t.wakeEstimated ? '预计 ' : ''}${fmtDT(t.wakeAt)} 浮出` : '未设时间'}</span>
-              <span className="ops">
-                <button
-                  className="ghost sm"
-                  onClick={async () => {
-                    const r = await store.activateTodo(t.id);
-                    if (r === 'active') {
-                      onChanged();
-                      onWoken([t.title]);
-                    }
-                  }}
-                >
-                  现在做
-                </button>
-                <button
-                  className="ghost sm"
-                  onClick={async () => {
-                    const v = window.prompt('浮出时间（清空并确定 = 不设时间）', t.wakeAt !== null ? toInputValue(t.wakeAt) : '');
-                    if (v === null) return;
-                    if (v.trim() === '') {
-                      await store.rescheduleTodo(t.id, null);
-                    } else {
-                      const ts = fromInputValue(v);
-                      if (ts === null) {
-                        onToast('时间格式不对，未修改');
-                        return;
-                      }
-                      await store.rescheduleTodo(t.id, ts);
-                    }
-                    onChanged();
-                  }}
-                >
-                  改时间
-                </button>
-                <button
-                  className="ghost sm"
-                  onClick={async () => {
-                    await store.cancelTodo(t.id);
-                    onChanged();
-                  }}
-                >
-                  取消
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h2>封存规则</h2>
-      {jars.length === 0 ? (
-        <p className="hint">没有进行中的封存</p>
-      ) : (
-        <ul className="mgmt-list">
-          {jars.map((j) => (
-            <li key={j.id}>
-              <span className="title">已封存：{j.summary}</span>
-              {editing === j.id ? (
-                <span className="ops">
-                  <input
-                    type="datetime-local"
-                    onChange={(e) => {
-                      const ts = fromInputValue(e.target.value);
-                      if (ts !== null) {
-                        jarOp(() => store.updateJar(j.id, { releaseType: 'TIME', dueAt: ts, summary: `按时间 ${fmtDT(ts)} 释放` }), '条件已更新');
-                      }
-                      setEditing(null);
-                    }}
-                  />
-                  <button className="ghost sm" onClick={() => setEditing(null)}>
-                    收起
-                  </button>
-                </span>
-              ) : (
-                <span className="ops">
-                  <button className="ghost sm" onClick={() => setEditing(j.id)}>
-                    改条件
-                  </button>
-                  <button className="ghost sm" onClick={() => onRelease(j)}>
-                    释放
-                  </button>
-                  <button
-                    className="ghost sm"
-                    onClick={() => {
-                      if (window.confirm('删除这条封存？正文一并删除，不可恢复。')) {
-                        jarOp(() => store.deleteJar(j.id), '已删除');
-                      }
-                    }}
-                  >
-                    删除
-                  </button>
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {drafts.length > 0 && (
-        <>
-          <h2>未放置的记录</h2>
-          <ul className="mgmt-list">
-            {drafts.map((d) => (
-              <li key={d.id}>
-                <span className="ops">
-                  <button className="ghost sm" onClick={() => onOpenDraft(d)}>
-                    继续放置
-                  </button>
-                  <button
-                    className="ghost sm"
-                    onClick={async () => {
-                      if (window.confirm('删除这条未放置的记录？不可恢复。')) {
-                        await store.deleteDraft(d.id);
-                        onChanged();
-                      }
-                    }}
-                  >
-                    删除
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      <h2>偏好与隐私</h2>
-      <label className="switch-row">
-        <input type="checkbox" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} />
-        <span>减少动态效果（释放改为淡出）</span>
-      </label>
-      <button
-        className="danger"
-        onClick={async () => {
-          if (confirmClear === 0) {
-            setConfirmClear(1);
-            onToast('再点一次确认清空，全部本地资料将被删除');
-            window.setTimeout(() => setConfirmClear(0), 5000);
-            return;
-          }
-          await store.clearAll();
-          setConfirmClear(0);
-          onToast('已清空');
-          onChanged();
-        }}
-      >
-        {confirmClear === 0 ? '清空本地资料' : '确认清空？'}
-      </button>
-      <p className="hint">数据只存在本机浏览器；卸载应用或清除站点数据后无法找回。</p>
-    </div>
-  );
-}
-
-// ---------- 根组件 ----------
-
-interface CommitOutcome {
-  result: { jarIds: string[]; todoIds: string[]; replayed: boolean };
-  sealedText: boolean;
-}
-
-export default function App() {
-  const [view, setView] = useState<'home' | 'settings'>('home');
-  const [active, setActive] = useState<Todo[]>([]);
-  const [dormant, setDormant] = useState<Todo[]>([]);
-  const [jars, setJars] = useState<SealedJar[]>([]);
+export default function App({ store = defaultStore }: { store?: AppStore }) {
+  const now = useNowTick(30_000);
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [jars, setJars] = useState<JarEntry[]>([]);
   const [drafts, setDrafts] = useState<CaptureDraft[]>([]);
-  const [sheet, setSheet] = useState<CaptureDraft | null>(null);
-  const [overlayEvents, setOverlayEvents] = useState<ReleaseEvent[] | null>(null);
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [ready, setReady] = useState(false);
+  const [view, setView] = useState<View>('home');
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [reveal, setReveal] = useState<RevealState | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [storageError, setStorageError] = useState(false);
   const [reduceMotion, setReduceMotion] = useReduceMotion();
+  const appRef = useRef<HTMLDivElement>(null);
 
-  const toast = useCallback((text: string, action?: Toast['action'], ttl = 4000) => {
-    const t: Toast = { id: uid(), text, action, ttl };
-    setToasts((prev) => [...prev, t]);
-    window.setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== t.id)), ttl);
-  }, []);
+  const toast = useCallback(
+    (text: string, action?: ToastItem['action'], ttl = 4000, tone: ToastItem['tone'] = 'info') => {
+      setToasts((prev) => [...prev.slice(-2), { id: uid(), text, action, ttl, tone }]);
+    },
+    [],
+  );
+  const dismissToast = useCallback((id: string) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
+  const closeOverlay = useCallback(() => setOverlay(null), []);
 
   const refresh = useCallback(async () => {
-    const todos = await store.listTodos();
-    const jarList = await store.listJars();
-    setActive(store.activeTodos(todos));
-    setDormant(store.dormantTodos(todos));
-    setJars(store.sealedJars(jarList));
-    setDrafts(await store.listDrafts());
-  }, []);
+    const [t, j, d] = await Promise.all([store.listTodos(), store.listJars(), store.listDrafts()]);
+    setTodos(t);
+    setJars(j);
+    setDrafts(d);
+  }, [store]);
 
-  // 打开时即时处理：唤醒 + 到期补算 + 合批反馈；存储失败必须可见，不伪装成空首页
+  // 打开时即时处理：唤醒、补做关闭期间错过撤销窗的放下、恢复未看完的揭示。
+  // 存储失败必须可见，不伪装成空首页。
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         await store.tickWakeup();
-        await store.releaseDueJars();
+        const revealed = await store.finalizeReleases();
+        for (const r of revealed) revealTexts.set(r.id, r.text);
         const pending = await store.pendingEvents();
-        if (!cancelled && pending.length > 0) setOverlayEvents(pending);
         await refresh();
-        if (!cancelled) setStorageError(false);
+        if (cancelled) return;
+        setReady(true);
+        setStorageError(false);
+        if (revealed.length > 0 || pending.length > 0) {
+          const texts = pending.map((e) => {
+            const text = revealTexts.get(e.targetId) ?? '';
+            revealTexts.delete(e.targetId);
+            return text;
+          }).filter(Boolean);
+          setReveal({ texts, reason: pending[0]?.reasonCode ?? null, eventIds: pending.map((e) => e.id), undo: null, undoUntil: null });
+        }
       } catch {
-        if (!cancelled) setStorageError(true);
+        if (!cancelled) {
+          setStorageError(true);
+          setReady(true);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [refresh]);
+  }, [store, refresh]);
 
-  async function capture(text: string): Promise<boolean> {
-    try {
-      const draft = await store.createDraft(text);
-      setSheet(draft);
-      await refresh();
-      return true;
-    } catch {
-      toast('保存失败，内容还在输入框，请重试');
-      return false;
-    }
-  }
-
-  async function onCommitDone(outcome: CommitOutcome) {
-    setSheet(null);
-    await refresh();
-    if (outcome.sealedText && outcome.result.jarIds.length > 0 && !outcome.result.replayed) {
-      const jarId = outcome.result.jarIds[0];
-      toast('已封存', {
-        label: '撤销',
-        run: async () => {
-          const r = await store.undoSeal(jarId);
-          if (r === 'undone') {
-            toast('已撤销，内容回到输入框待放置');
-            await refresh();
-          } else {
-            toast('已超过撤销时间');
-          }
-        },
-      }, UNDO_WINDOW_MS + 800);
-    }
-  }
-
-  const releaseAndShow = useCallback(
-    async (ids: Array<{ id: string; }>, reason: 'MANUAL') => {
-      const events: ReleaseEvent[] = [];
-      for (const { id } of ids) {
-        const r = await store.releaseJar(id, reason);
-        if (r === 'released') {
-          const evs = await store.pendingEvents();
-          events.push(...evs.filter((e) => e.targetId === id));
-        }
+  // 定时与回到前台时再看一眼唤醒条件
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const woken = await store.tickWakeup();
+        if (cancelled) return;
+        if (woken.length > 0) toast(`有 ${woken.length} 件事回到了现在能做`);
+        await refresh();
+      } catch {
+        /* 存储异常在启动与写操作处报告 */
       }
-      await refresh();
-      if (events.length > 0) setOverlayEvents(events);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [now, ready, store, refresh, toast]);
+
+  // 弹层打开时背景不可交互、不可聚焦；减少动态效果同时作用于弹层与提示条
+  const modalOpen = overlay !== null || reveal !== null;
+  useEffect(() => {
+    if (appRef.current) appRef.current.inert = modalOpen;
+  }, [modalOpen]);
+  // 转到新的弹层或揭示卡时收掉旧提示：它说的已经是上一件事，留着会压住内容或与卡上的「撤销」混淆
+  useEffect(() => {
+    if (modalOpen) setToasts([]);
+  }, [modalOpen]);
+  useEffect(() => {
+    document.documentElement.classList.toggle('reduce-motion', reduceMotion);
+  }, [reduceMotion]);
+
+  const capture = useCallback(
+    async (text: string): Promise<boolean> => {
+      try {
+        const draft = await store.createDraft(text);
+        await refresh();
+        setOverlay({ type: 'result', draft });
+        return true;
+      } catch {
+        toast('保存失败，内容还在输入框，请重试', undefined, 4000, 'error');
+        return false;
+      }
     },
-    [refresh],
+    [store, refresh, toast],
   );
 
-  return (
-    <div className="app">
-      <header>
-        <h1>归刻</h1>
-        <button className="ghost" onClick={() => setView(view === 'home' ? 'settings' : 'home')}>
-          {view === 'home' ? '设置' : '返回'}
-        </button>
-      </header>
+  const undoSeal = useCallback(
+    async (jarIds: string[]) => {
+      const r = await store.undoSeal(jarIds);
+      if (r === 'undone') {
+        toast('已撤销，内容回到没放好的记录');
+        await refresh();
+      } else if (r === 'window_passed') {
+        toast('已超过撤销时间');
+      }
+    },
+    [store, refresh, toast],
+  );
 
-      {view === 'home' ? (
-        <>
-          {storageError && (
-            <div className="storage-error" role="alert">
-              本地存储不可用，数据无法保存。
-              <button
-                className="ghost sm"
-                onClick={() => {
-                  setStorageError(false);
-                  window.location.reload();
-                }}
-              >
-                重试
-              </button>
-            </div>
-          )}
-          <Home
-            todos={active}
-            onCapture={capture}
-            onComplete={async (t) => {
-              const r = await store.completeTodo(t.id);
-              if (r === 'done') {
-                toast(`已完成：${t.title}`);
-                await refresh();
-              }
-            }}
-            onReschedule={async (t) => {
-              const v = window.prompt('休眠到什么时候？（清空并确定 = 不设时间）', '');
-              if (v === null) return;
-              if (v.trim() === '') {
-                await store.rescheduleTodo(t.id, null);
-              } else {
-                const ts = fromInputValue(v);
-                if (ts === null) {
-                  toast('时间格式不对，未修改');
-                  return;
-                }
-                await store.rescheduleTodo(t.id, ts);
-              }
-              await refresh();
-            }}
-            onEdit={async (t) => {
-              const v = window.prompt('修改任务', t.title);
-              if (v === null || !v.trim()) return;
-              await store.editTodoTitle(t.id, v.trim());
-              await refresh();
-            }}
-            onCancel={async (t) => {
-              if (!window.confirm(`取消「${t.title}」？`)) return;
-              await store.cancelTodo(t.id);
-              await refresh();
-            }}
-          />
-        </>
-      ) : (
-        <Settings
-          dormant={dormant}
-          jars={jars}
-          drafts={drafts}
-          reduceMotion={reduceMotion}
-          setReduceMotion={setReduceMotion}
-          onChanged={refresh}
-          onWoken={(titles) => toast(`现在可以做：${titles.join('、')}`)}
-          onRelease={(j) => releaseAndShow([{ id: j.id }], 'MANUAL')}
-          onToast={toast}
-          onOpenDraft={(d) => setSheet(d)}
-        />
-      )}
+  const onResultCommitted = useCallback(
+    async (result: CommitResult, sealedCount: number) => {
+      setOverlay(null);
+      await refresh();
+      if (result.activatedKeys.length > 0) toast('唤醒时间早于 48 小时，已放进现在能做');
+      if (result.jarIds.length > 0 && !result.replayed) {
+        toast(
+          `已封存 ${sealedCount} 条心事`,
+          { label: '撤销', run: () => void undoSeal(result.jarIds) },
+          UNDO_WINDOW_MS + 800,
+        );
+      } else if (result.todoIds.length > 0) {
+        toast('已放入');
+      }
+    },
+    [refresh, toast, undoSeal],
+  );
 
-      {sheet && (
-        <RouteSheet draft={sheet} onDone={onCommitDone} onKeep={() => setSheet(null)} />
-      )}
+  const onResultKept = useCallback(() => {
+    setOverlay(null);
+    toast('已存为草稿，可以在设置的「没放好的记录」里继续整理');
+  }, [toast]);
 
-      {overlayEvents && (
-        <ReleaseOverlay
-          events={overlayEvents}
-          reduceMotion={reduceMotion}
-          onDone={async () => {
-            const ids = overlayEvents.map((e) => e.id);
-            setOverlayEvents(null);
-            await store.consumeEvents(ids);
-            await store.cleanupReleased(); // 最小留存：消费后删除事件与已释放罐
+  /** 撤销窗结束后把「任务完成触发的放下」正式提交；页面关掉则下次打开补做。 */
+  const finalizeQuietly = useCallback(async () => {
+    try {
+      const revealed = await store.finalizeReleases();
+      if (revealed.length === 0) return;
+      const pending = await store.pendingEvents();
+      await store.consumeEvents(pending.map((e) => e.id));
+      await store.cleanupReleased();
+      await refresh();
+    } catch {
+      /* 下次打开补做 */
+    }
+  }, [store, refresh]);
+
+  const completeTask = useCallback(
+    async (t: Todo) => {
+      try {
+        const r = await store.completeTodo(t.id);
+        if (r.status !== 'done') return;
+        await refresh();
+        const undoUntil = Date.now() + UNDO_WINDOW_MS;
+        const undo = async () => {
+          if (Date.now() > undoUntil) {
+            toast('已超过撤销时间');
+            return;
+          }
+          const u = await store.reopenTodo(t.id);
+          if (u === 'reopened') {
+            setReveal(null);
+            toast(`已恢复「${t.title}」`);
             await refresh();
-          }}
+          }
+        };
+        if (r.revealed.length > 0) {
+          // 关联的心事当场揭示一次；撤销窗内正文仍在，撤销可完整恢复
+          setReveal({
+            texts: r.revealed.map((x) => x.text),
+            reason: 'TASK_DONE',
+            eventIds: [],
+            undo,
+            undoUntil,
+          });
+        } else {
+          toast(`已完成「${t.title}」`, { label: '撤销', run: () => void undo() }, UNDO_WINDOW_MS + 800);
+        }
+        window.setTimeout(() => void finalizeQuietly(), UNDO_WINDOW_MS + 300);
+      } catch {
+        toast('没能完成，请重试', undefined, 4000, 'error');
+      }
+    },
+    [store, refresh, toast, finalizeQuietly],
+  );
+
+  const onRevealDone = useCallback(async () => {
+    const ids = reveal?.eventIds ?? [];
+    setReveal(null);
+    try {
+      if (ids.length > 0) await store.consumeEvents(ids);
+      await store.cleanupReleased();
+      await refresh();
+    } catch {
+      /* 未消费的事件下次打开会再提示 */
+    }
+  }, [reveal, store, refresh]);
+
+  const putDown = useCallback(
+    async (entries: JarEntry[]) => {
+      if (entries.length === 0) return;
+      const reason: ReleaseReason = entries[0].releaseType === 'TIME' ? 'TIME' : 'MANUAL';
+      try {
+        const timeIds = entries.filter((e) => e.releaseType === 'TIME').map((e) => e.id);
+        const noneIds = entries.filter((e) => e.releaseType === 'NONE').map((e) => e.id);
+        const a = timeIds.length > 0 ? await store.releaseJars(timeIds, 'TIME') : { released: [], skipped: 0 };
+        const b = noneIds.length > 0 ? await store.releaseJars(noneIds, 'MANUAL') : { released: [], skipped: 0 };
+        const released = [...a.released, ...b.released];
+        await refresh();
+        if (released.length === 0) {
+          toast('现在还不能放下这条心事', undefined, 4000, 'error');
+          return;
+        }
+        const pending = await store.pendingEvents();
+        const ids = new Set(released.map((x) => x.id));
+        setReveal({
+          texts: released.map((x) => x.text),
+          reason,
+          eventIds: pending.filter((e) => ids.has(e.targetId)).map((e) => e.id),
+          undo: null,
+          undoUntil: null,
+        });
+      } catch {
+        toast('没能放下，请重试', undefined, 4000, 'error');
+      }
+    },
+    [store, refresh, toast],
+  );
+
+  const askCancel = useCallback(
+    (t: Todo) => {
+      const linked = jars.filter((j) => j.status === 'SEALED' && j.releaseType === 'TASK_DONE' && j.boundTaskId === t.id).length;
+      const dependents = todos.filter((x) => x.status === 'DORMANT' && x.dependsOnTaskId === t.id).length;
+      setOverlay({
+        type: 'confirm',
+        title: '取消这件事？',
+        message: '取消后它不会再出现在列表里。',
+        confirmLabel: '确认取消',
+        run: async () => {
+          await store.cancelTodo(t.id);
+          await refresh();
+          const parts: string[] = [];
+          if (linked > 0) parts.push(`${linked} 条心事关联着它，需要重设放下条件`);
+          if (dependents > 0) parts.push(`${dependents} 件事在等它，需要重新安排`);
+          toast(parts.length > 0 ? `已取消。${parts.join('；')}。` : '已取消');
+        },
+      });
+    },
+    [jars, todos, store, refresh, toast],
+  );
+
+  const bindable: Candidate[] = todos
+    .filter((t) => t.status === 'ACTIVE' || t.status === 'DORMANT')
+    .map((t) => ({ id: t.id, title: t.title }));
+  const active = store.activeTodos(todos);
+  const sealed = store.sealedJars(jars);
+  const unlocked = store.unlockedJars(jars, now);
+
+  return (
+    <>
+      <div className="app" ref={appRef}>
+        {view === 'home' && (
+          <HomeView
+            tasks={active}
+            now={now}
+            ready={ready}
+            storageError={storageError}
+            unlockedCount={unlocked.length}
+            onRetry={() => window.location.reload()}
+            onSubmit={capture}
+            onComplete={(t) => void completeTask(t)}
+            onTaskMenu={(task) => setOverlay({ type: 'taskMenu', task })}
+            onNav={() => setOverlay({ type: 'nav' })}
+            onBanner={() => setView('jar')}
+          />
+        )}
+
+        {view === 'jar' && (
+          <SubPage title="密封罐" onBack={() => setView('home')}>
+            <JarView
+              entries={sealed}
+              todos={todos}
+              now={now}
+              onPutDown={(entry) => void putDown([entry])}
+              onPutDownAll={(entries) => void putDown(entries)}
+              onManage={(entry) => setOverlay({ type: 'entry', entry })}
+            />
+          </SubPage>
+        )}
+
+        {view === 'dormant' && (
+          <SubPage title="休眠任务" onBack={() => setView('home')}>
+            <DormantView
+              tasks={store.dormantTodos(todos)}
+              todos={todos}
+              now={now}
+              onSelect={(task) => setOverlay({ type: 'task', task, mode: 'sleep' })}
+            />
+          </SubPage>
+        )}
+
+        {view === 'settings' && (
+          <SubPage title="设置" onBack={() => setView('home')}>
+            <SettingsView
+              drafts={drafts}
+              now={now}
+              reduceMotion={reduceMotion}
+              setReduceMotion={setReduceMotion}
+              onOpenDraft={(d) => setOverlay({ type: 'result', draft: d })}
+              onDeleteDraft={(d) =>
+                setOverlay({
+                  type: 'confirm',
+                  title: '删除这条记录？',
+                  message: '删除后无法找回。',
+                  confirmLabel: '删除',
+                  run: async () => {
+                    await store.deleteDraft(d.id);
+                    await refresh();
+                    toast('已删除');
+                  },
+                })
+              }
+              onClearAll={async () => {
+                await store.clearAll();
+                await refresh();
+                toast('已清空');
+              }}
+            />
+          </SubPage>
+        )}
+      </div>
+
+      {overlay?.type === 'result' && (
+        <ResultSheet
+          draft={overlay.draft}
+          existing={bindable}
+          now={now}
+          store={store}
+          onClose={closeOverlay}
+          onCommitted={onResultCommitted}
+          onKept={onResultKept}
         />
       )}
 
-      <Toasts toasts={toasts} dismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
-    </div>
+      {overlay?.type === 'task' && (
+        <TaskSheet
+          task={overlay.task}
+          mode={overlay.mode}
+          todos={todos}
+          now={now}
+          store={store}
+          onClose={closeOverlay}
+          onSaved={async (message) => {
+            setOverlay(null);
+            await refresh();
+            toast(message);
+          }}
+          onCancel={() => askCancel(overlay.task)}
+        />
+      )}
+
+      {overlay?.type === 'taskMenu' && (
+        <ActionSheet
+          title={overlay.task.title}
+          onClose={closeOverlay}
+          actions={[
+            { label: '修改', onSelect: () => setOverlay({ type: 'task', task: overlay.task, mode: 'edit' }) },
+            { label: '晚点做', onSelect: () => setOverlay({ type: 'task', task: overlay.task, mode: 'sleep' }) },
+            { label: '取消这件事', danger: true, onSelect: () => askCancel(overlay.task) },
+          ]}
+        />
+      )}
+
+      {overlay?.type === 'nav' && (
+        <ActionSheet
+          title="更多"
+          onClose={closeOverlay}
+          actions={[
+            { label: '密封罐', onSelect: () => setView('jar') },
+            { label: '休眠任务', onSelect: () => setView('dormant') },
+            { label: '设置', onSelect: () => setView('settings') },
+          ]}
+        />
+      )}
+
+      {overlay?.type === 'entry' && (
+        <EntrySheet
+          entry={overlay.entry}
+          todos={todos}
+          now={now}
+          store={store}
+          onClose={closeOverlay}
+          onSaved={async (message) => {
+            setOverlay(null);
+            await refresh();
+            toast(message);
+          }}
+          onDelete={(entry) =>
+            setOverlay({
+              type: 'confirm',
+              title: '删除这条心事？',
+              message: '直接删除，不显示内容，也无法找回。',
+              confirmLabel: '删除',
+              run: async () => {
+                await store.deleteJar(entry.id);
+                await refresh();
+                toast('已删除');
+              },
+            })
+          }
+        />
+      )}
+
+      {overlay?.type === 'confirm' && (
+        <ConfirmDialog
+          title={overlay.title}
+          message={overlay.message}
+          confirmLabel={overlay.confirmLabel}
+          danger
+          onCancel={closeOverlay}
+          onConfirm={() => void overlay.run()}
+        />
+      )}
+
+      {reveal && (
+        <ReleaseCard
+          texts={reveal.texts}
+          reason={reveal.reason}
+          undoUntil={reveal.undoUntil}
+          onUndo={async () => {
+            if (reveal.undo) await reveal.undo();
+          }}
+          onDone={() => void onRevealDone()}
+        />
+      )}
+
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
+    </>
   );
 }

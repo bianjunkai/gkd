@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeInput, extractTitle } from './pipeline';
+import { analyzeInput, extractTitle, propose } from './pipeline';
 
 // 以下样例全部为虚构合成文本（与 PRD 示例同源），禁止替换为真实用户输入。
 // 基准时间用本地时间构造，断言也用本地字段，保证时区无关。
@@ -88,5 +88,132 @@ describe('extractTitle', () => {
   it('超长截断到 30 字', () => {
     const long = '查'.repeat(40);
     expect(extractTitle(long)).toHaveLength(30);
+  });
+});
+
+describe('propose（结果提案）', () => {
+  const monday = new Date(2026, 10, 30, 10, 0); // 2026-11-30 周一（本地时区）
+
+  it('场景 1 只有现在能做的事：一条待办，不晚点、不封存', () => {
+    const p = propose('给小王发消息确认会议时间。', monday);
+    expect(p.worries).toHaveLength(0);
+    expect(p.tasks).toHaveLength(1);
+    expect(p.tasks[0].title).toBe('给小王发消息确认会议时间');
+    expect(p.tasks[0].later).toBe(false);
+    expect(p.tasks[0].pending).toBe(false);
+  });
+
+  it('场景 2 只有晚点做的事：按时间唤醒并标预计，标题去掉时间词', () => {
+    const p = propose('下周一整理会议材料。', monday);
+    const [t] = p.tasks;
+    expect(p.worries).toHaveLength(0);
+    expect(t.title).toBe('整理会议材料');
+    expect(t.later).toBe(true);
+    expect(t.wakeLabel).toBe('下周一');
+    expect(t.wakeEstimated).toBe(true);
+    expect(t.pending).toBe(false);
+  });
+
+  it('场景 3 只有担忧：放下条件待选择，不编造任务', () => {
+    const p = propose('我很担心这次结果不好。', monday);
+    expect(p.tasks).toHaveLength(0);
+    expect(p.worries).toHaveLength(1);
+    expect(p.worries[0].text).toBe('担心这次结果不好');
+    expect(p.worries[0].release.type).toBe('UNSET');
+  });
+
+  it('场景 4 同一句话有待办和担忧：提议担忧随这件事放下', () => {
+    const p = propose('周五查投标结果，我担心这次没中。', monday);
+    expect(p.tasks).toHaveLength(1);
+    expect(p.worries).toHaveLength(1);
+    expect(p.tasks[0].title).toBe('查投标结果');
+    expect(p.tasks[0].wakeLabel).toBe('周五');
+    expect(p.worries[0].text).toBe('担心这次没中');
+    expect(p.worries[0].release).toEqual({
+      type: 'TASK_DONE',
+      dueAt: null,
+      taskKey: p.tasks[0].key,
+      taskTitle: '查投标结果',
+    });
+  });
+
+  it('场景 5 判断不了：行动留待确认、不编造时间，担忧单独成条', () => {
+    const p = propose('这件事要等他们回复，我一直很烦。', monday);
+    expect(p.worries.map((w) => w.text)).toEqual(['一直很烦']);
+    expect(p.worries[0].release.type).toBe('UNSET');
+    expect(p.tasks).toHaveLength(1);
+    expect(p.tasks[0].pending).toBe(true);
+    expect(p.tasks[0].title).toBe('');
+    expect(p.tasks[0].wakeAt).toBeNull();
+    expect(p.tasks[0].pendingReason).toContain('等别人');
+  });
+
+  it('同一次输入有多件事时不猜关联，放下条件待选择', () => {
+    const p = propose('周五查投标结果，明天交材料，我担心没中', monday);
+    expect(p.tasks.map((t) => t.title)).toEqual(['查投标结果', '交材料']);
+    expect(p.worries).toHaveLength(1);
+    expect(p.worries[0].release.type).toBe('UNSET');
+  });
+
+  it('拿不准的事只提议一件时不关联', () => {
+    const p = propose('这件事要等他们回复，我担心没中', monday);
+    expect(p.tasks[0].pending).toBe(true);
+    expect(p.worries[0].release.type).toBe('UNSET');
+  });
+
+  it('否定语气：有行动词也标为待确认，不预填时间', () => {
+    const p = propose('不需要明天交材料', monday);
+    expect(p.tasks[0].pending).toBe(true);
+    expect(p.tasks[0].wakeAt).toBeNull();
+    expect(p.tasks[0].pendingReason).toContain('否定');
+  });
+
+  it('「不用担心」不算担忧，也不算待办', () => {
+    const p = propose('不用担心，明天交材料', monday);
+    expect(p.worries).toHaveLength(0);
+    expect(p.tasks.map((t) => t.title)).toEqual(['交材料']);
+  });
+
+  it('担忧句在前也能拆出后面的事', () => {
+    const p = propose('我很担心，明天要去交材料', monday);
+    // 担忧内容只去掉开头的人称，保留原话里的程度词
+    expect(p.worries.map((w) => w.text)).toEqual(['很担心']);
+    expect(p.tasks.map((t) => t.title)).toEqual(['去交材料']);
+  });
+
+  it('没有识别到行动的片段标为待确认，不静默丢弃', () => {
+    const p = propose('最近总是睡不好', monday);
+    expect(p.tasks[0].pending).toBe(true);
+    // 句首的「最近总是」只是语气填充，不进标题
+    expect(p.tasks[0].title).toBe('睡不好');
+    // 「睡不好」没有担忧词，不误判为担忧；用户可在面板里改为担忧
+    expect(p.worries).toHaveLength(0);
+  });
+
+  it('担忧句里提到可能要做的事时单独留一条待确认', () => {
+    const p = propose('怕来不及提交材料', monday);
+    expect(p.worries.map((w) => w.text)).toEqual(['怕来不及提交材料']);
+    expect(p.tasks.map((t) => t.title)).toEqual(['来不及提交材料']);
+    expect(p.tasks[0].pending).toBe(true);
+  });
+
+  it('已经有明确的事时，对那件事的担心不另生成任务', () => {
+    const p = propose('订机票，我怕订错日期。', monday);
+    expect(p.tasks.map((t) => t.title)).toEqual(['订机票']);
+    expect(p.worries.map((w) => w.text)).toEqual(['怕订错日期']);
+    expect(p.worries[0].release).toMatchObject({ type: 'TASK_DONE', taskTitle: '订机票' });
+  });
+
+  it('不带逗号的混合句也能拆开', () => {
+    const p = propose('周五查投标结果我担心这次没中', monday);
+    expect(p.tasks.map((t) => t.title)).toEqual(['查投标结果']);
+    expect(p.worries.map((w) => w.text)).toEqual(['担心这次没中']);
+    expect(p.worries[0].release.type).toBe('TASK_DONE');
+  });
+
+  it('纯担忧原文绝不成为任务标题', () => {
+    const p = propose('害怕投标没中');
+    expect(p.tasks).toHaveLength(0);
+    expect(p.worries.map((w) => w.text)).toEqual(['害怕投标没中']);
   });
 });

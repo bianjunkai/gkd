@@ -1,6 +1,8 @@
-// 切片 A 管线：只做保守的规则预选，任何去向都由用户确认（两层手动兜底）。
-// 边界：缺时点不造日期；时间词只在无否定、无歧义时给出"预计"提示；
-// 行动候选独立判断；担忧原文绝不作为行动标题兜底。
+// 本地规则管线：只做保守的提案，任何去向都由用户确认。
+// 边界：缺时点不造日期；时间词只在无否定、无歧义时给出「预计」提示；
+// 行动与担忧按句内片段拆分，可同时产生多条；担忧原文绝不作为行动标题兜底；
+// 判断不了时保留「待确认」，不静默丢弃，也不静默选定。
+// 这不是模型：界面必须标明是本地规则预选。
 
 export interface WakeHint {
   at: number;
@@ -17,17 +19,72 @@ export interface RouteHint {
   wakeLabel: string | null;
 }
 
+export type ReleaseChoice = 'UNSET' | 'TIME' | 'NONE' | 'TASK_DONE';
+
+export interface ProposalBase {
+  /** 提案内稳定键，供关联引用 */
+  key: string;
+  /** 来源片段 */
+  source: string;
+  /** 规则拿不准，需要用户补充或确认后才可落盘 */
+  pending: boolean;
+  pendingReason: string | null;
+}
+
+export interface TaskProposal extends ProposalBase {
+  kind: 'task';
+  title: string;
+  /** true=晚点做 */
+  later: boolean;
+  wakeAt: number | null;
+  wakeEstimated: boolean;
+  wakeLabel: string | null;
+  /** 前置任务：已有任务 ID；提案阶段不自动填 */
+  dependsOnTaskId: string | null;
+}
+
+export interface WorryProposal extends ProposalBase {
+  kind: 'worry';
+  /** 担忧内容（可编辑），绝不复制到任务标题 */
+  text: string;
+  /** 放下条件：同一次输入恰好产生一件事时提议关联该任务，否则待选择 */
+  release: { type: ReleaseChoice; dueAt: number | null; taskKey: string | null; taskTitle: string | null };
+}
+
+export interface Proposals {
+  tasks: TaskProposal[];
+  worries: WorryProposal[];
+}
+
 const WORRY_RE = /烦|担心|怕|焦虑|不安|慌|紧张|愁|压力|睡不着|惦记|反复|想着|想起|放不下/;
+const WORRY_CUE_RE = new RegExp(WORRY_RE.source, 'g');
+/** 「不用担心」「别怕」是否定，不算担忧 */
+const NEGATED_WORRY_RE = /(?:不|别|无需|不用|不必)(?:太|用|再|总是)?\s*(?:担心|怕|慌|紧张|焦虑|不安|愁)/;
 const NEGATION_RE = /不需要|不必|不用|无需|不用了|并不是|不是不/;
 const ACTION_RE = /查|发|问|买|约|写|交|订|修|打|回|取|办|看|整理|确认|提醒|联系|给|做|提交/;
+/** 被动等待：「等他们回复」本身不是确定可执行的行动 */
+const WAIT_RE = /(等|等待|盼|期待)[^，。；;！？\n]{0,14}(回复|答复|回话|回电|回消息|通知|消息|电话|结果|钱|款|审批|确认)/;
+/** 句首的主语与语气填充词 */
+const LEAD_FILLER_RE = /^(?:我|我们|自己|心里|心里头|总是|一直|老是|最近|这几天|这两天|很|也|都|又|还|真的?|实在?)+/;
+/** 担忧内容只去掉开头的人称，保留「一直」「很」这类程度词 */
+const WORRY_LEAD_RE = /^(?:我|我们|自己)+/;
+/** 担忧词前面的主语与程度词（「…我」「…我就很」） */
+const TRAIL_FILLER_RE = /(?:我|我们|自己|心里|心里头|就|都|也|还是|总是|一直|很|真的?|实在|特别|有点|有些|越来越)+$/;
+/** 句首的任务引导词（「我要」「记得」） */
+const LEAD_TASK_RE = /^(?:我(?:们)?(?:要|得|需要|想去?|打算|准备|会|应该|可以|能)|要|得|需要|记得|别忘了?|记得要|帮忙|帮我|请|麻烦|准备|打算|计划)+/;
+/** 句首被否定的担忧（「不用担心明天交材料」里的「不用担心」） */
+const LEAD_NEGWORRY_RE = /^(?:不|别|无需|不用|不必)(?:太|用|再|总是)?\s*(?:担心|怕|慌|紧张|焦虑|不安|愁)[，,、\s]*/;
+/** 句首的时间表达（「周五」「明天下午三点前」） */
+const LEAD_TIME_RE =
+  /^(?:大后天|后天|明天|今天|今晚|下(?:周|星期|礼拜)(?:[一二三四五六日天])?|(?:周|星期|礼拜)[一二三四五六日天])(?:的)?(?:上午|下午|晚上|中午|早上|傍晚)?(?:[一二两三四五六七八九十\d]{1,3}[点时](?:半|[一二两三四五六七八九十\d]{1,3}分)?|\d{1,2}:\d{2})?(?:之前|以前|前|以后|之后|后)?[，,、\s]*/;
 
 const WEEKDAY_MAP: Record<string, number> = {
   一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0,
 };
 
-function splitSegments(text: string): string[] {
+export function splitSegments(text: string): string[] {
   return text
-    .split(/[。；;！？\n，]/)
+    .split(/[。；;！？\n，,]/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -87,57 +144,187 @@ function parseClockTime(text: string): [number, number] | null {
   return null;
 }
 
+/**
+ * 一段文字里的时间指向。否定语境不预填；多于一个不同指向视为歧义，不预填。
+ * 时间词推导的时间一律标记 estimated；无时间词不造日期。
+ */
+function detectWake(text: string, now: Date): { wakeHint: WakeHint | null; wakeLabel: string | null } {
+  if (NEGATION_RE.test(text)) return { wakeHint: null, wakeLabel: null };
+
+  const found: Array<{ offset: number; label: string }> = [];
+  const nextWeek = text.match(/下周(?:周|星期|礼拜)?([一二三四五六日天])/);
+  const thisWeek = text.match(/(?:周|星期|礼拜)([一二三四五六日天])/);
+  if (nextWeek) {
+    const day = WEEKDAY_MAP[nextWeek[1]];
+    found.push({ offset: 7 + nextWeekdayDiff(now, day), label: `下周${nextWeek[1]}` });
+  } else if (thisWeek) {
+    const day = WEEKDAY_MAP[thisWeek[1]];
+    found.push({ offset: nextWeekdayDiff(now, day), label: `周${thisWeek[1]}` });
+  } else if (/下周/.test(text)) {
+    // 裸「下周」：按 7 天后处理，同样参与歧义判定
+    found.push({ offset: 7, label: '下周' });
+  }
+
+  const relRules: Array<[RegExp, number, string]> = [
+    [/大后天/, 3, '大后天'],
+    [/后天/, 2, '后天'],
+    [/明天/, 1, '明天'],
+    [/今天|今晚/, 0, '今天'],
+  ];
+  for (const [re, offset, label] of relRules) {
+    if (re.test(text)) found.push({ offset, label });
+  }
+
+  const distinct = new Set(found.map((f) => f.offset));
+  if (found.length === 1 || (found.length > 1 && distinct.size === 1)) {
+    const f = found[0];
+    const clock = parseClockTime(text) ?? (f.offset === 0 ? [20, 0] : [9, 0]);
+    return { wakeHint: { at: atTime(now, f.offset, clock[0], clock[1]), label: f.label, estimated: true }, wakeLabel: f.label };
+  }
+  // found.length > 1 且指向不同 → 歧义，不预填（交给人工确认）
+  return { wakeHint: null, wakeLabel: null };
+}
+
 export function analyzeInput(text: string, now: Date = new Date()): RouteHint {
   const worry = WORRY_RE.test(text);
   const segments = splitSegments(text);
   const action = segments.some((s) => ACTION_RE.test(s) && !WORRY_RE.test(s));
-
-  let wakeHint: WakeHint | null = null;
-  let wakeLabel: string | null = null;
-
-  // 否定语境不预填日期（「不需要明天交材料」）
-  if (!NEGATION_RE.test(text)) {
-    // 收集所有日期指向；多于一个不同指向视为歧义，不预填
-    const found: Array<{ offset: number; label: string }> = [];
-
-    const nextWeek = text.match(/下周(?:周|星期|礼拜)?([一二三四五六日天])/);
-    const thisWeek = text.match(/(?:周|星期|礼拜)([一二三四五六日天])/);
-    if (nextWeek) {
-      const day = WEEKDAY_MAP[nextWeek[1]];
-      found.push({ offset: 7 + nextWeekdayDiff(now, day), label: `下周${nextWeek[1]}` });
-    } else if (thisWeek) {
-      const day = WEEKDAY_MAP[thisWeek[1]];
-      found.push({ offset: nextWeekdayDiff(now, day), label: `周${thisWeek[1]}` });
-    } else if (/下周/.test(text)) {
-      // 裸「下周」：按 7 天后处理，同样参与歧义判定
-      found.push({ offset: 7, label: '下周' });
-    }
-
-    const relRules: Array<[RegExp, number, string]> = [
-      [/大后天/, 3, '大后天'],
-      [/后天/, 2, '后天'],
-      [/明天/, 1, '明天'],
-      [/今天|今晚/, 0, '今天'],
-    ];
-    for (const [re, offset, label] of relRules) {
-      if (re.test(text)) found.push({ offset, label });
-    }
-
-    const distinct = new Set(found.map((f) => f.offset));
-    if (found.length === 1 || (found.length > 1 && distinct.size === 1)) {
-      const f = found[0];
-      const clock = parseClockTime(text) ?? (f.offset === 0 ? [20, 0] : [9, 0]);
-      wakeHint = { at: atTime(now, f.offset, clock[0], clock[1]), label: f.label, estimated: true };
-      wakeLabel = f.label;
-    }
-    // found.length > 1 且指向不同 → 歧义，不预填（交给人工确认）
-  }
-
+  const { wakeHint, wakeLabel } = detectWake(text, now);
   return { worry, action, wakeHint, wakeLabel };
 }
 
+/** 行动标题预填：去掉句首的时间表达与引导词，截到 30 字。 */
+function cleanTitle(part: string): string {
+  const t = part
+    .replace(LEAD_NEGWORRY_RE, '')
+    .replace(LEAD_TIME_RE, '')
+    .replace(LEAD_TASK_RE, '')
+    .replace(LEAD_FILLER_RE, '')
+    .replace(/[，,。、；;！？\s]+$/, '')
+    .trim();
+  return t.length > 30 ? t.slice(0, 30) : t;
+}
+
+/** 句内最早的一处担忧词；被否定修饰的（「不用担心」）跳过。 */
+function findWorryCue(clause: string): { index: number; length: number } | null {
+  WORRY_CUE_RE.lastIndex = 0;
+  for (let m = WORRY_CUE_RE.exec(clause); m !== null; m = WORRY_CUE_RE.exec(clause)) {
+    const from = Math.max(0, m.index - 4);
+    if (NEGATED_WORRY_RE.test(clause.slice(from, m.index + m[0].length))) continue;
+    return { index: m.index, length: m[0].length };
+  }
+  return null;
+}
+
+const UNSET_RELEASE: WorryProposal['release'] = { type: 'UNSET', dueAt: null, taskKey: null, taskTitle: null };
+
 /**
- * 行动标题预填：优先取不含担忧词的短句。
+ * 把一段输入拆成若干提案：每个片段分别判为行动或担忧，一句话可同时产生待办与担忧。
+ * 拿不准的片段标为 pending 并说明原因，不编造标题、时间或关联。
+ */
+export function propose(text: string, now: Date = new Date()): Proposals {
+  const tasks: TaskProposal[] = [];
+  const worries: WorryProposal[] = [];
+  const buried: TaskProposal[] = [];
+  let seq = 0;
+
+  for (const clause of splitSegments(text)) {
+    // 整句只是「不用担心」这类否定：既不是担忧也不是要做的事
+    if (NEGATED_WORRY_RE.test(clause) && !ACTION_RE.test(clause)) continue;
+
+    const cue = findWorryCue(clause);
+    const beforeRaw = cue ? clause.slice(0, cue.index) : '';
+    const actionPart = cue ? beforeRaw.replace(TRAIL_FILLER_RE, '').trim() : clause;
+    const isWaiting = WAIT_RE.test(actionPart);
+    const hasAction = ACTION_RE.test(actionPart.replace(WAIT_RE, ''));
+    const negated = NEGATION_RE.test(actionPart);
+
+    if (cue) {
+      const after = clause.slice(cue.index);
+      const head = beforeRaw.replace(LEAD_FILLER_RE, '');
+      // 担忧内容：从担忧词说起（「担心这次没中」）；担忧词前没有行动、但还有实质内容
+      // （「一想到…就很烦」）或只剩一个字时，取整句
+      const worryIsWholeClause = !hasAction && (head !== '' || after.length <= 2);
+      const worryText = (worryIsWholeClause ? clause : after).replace(WORRY_LEAD_RE, '').trim();
+      if (worryText) {
+        worries.push({
+          key: `w${++seq}`,
+          kind: 'worry',
+          source: clause,
+          text: worryText,
+          pending: false,
+          pendingReason: null,
+          release: { ...UNSET_RELEASE },
+        });
+        // 担忧句里还提到一件可能要做的事：先记下，整段输入没有明确的事时再单独留作待确认
+        const buriedText = after.slice(cue.length).replace(WAIT_RE, '');
+        if (ACTION_RE.test(buriedText)) {
+          const title = cleanTitle(buriedText);
+          if (title) {
+            buried.push({
+              key: `t${++seq}`,
+              kind: 'task',
+              source: after,
+              title,
+              pending: true,
+              pendingReason: '这句话里提到一件可能要做的事，确认是否单独记下',
+              later: false,
+              wakeAt: null,
+              wakeEstimated: false,
+              wakeLabel: null,
+              dependsOnTaskId: null,
+            });
+          }
+        }
+      }
+      // 整句就是一条担忧时，不拆出待办
+      if (worryIsWholeClause) continue;
+    }
+
+    if (actionPart.length < 2) continue;
+    const title = cleanTitle(actionPart);
+    // 被动等待不预填标题：不把「等他们回复」伪装成确定可执行的任务
+    const filled = hasAction || (!isWaiting && !!title);
+    if (!filled && !isWaiting) continue;
+    const { wakeHint, wakeLabel } = detectWake(actionPart, now);
+    const pendingReason = hasAction
+      ? negated
+        ? '这句话是否定语气，确认是否要记下'
+        : null
+      : isWaiting
+        ? '这句像是在等别人回应，没有明确的行动。要记下的事是什么？'
+        : '没有识别到明确的行动，确认是否记为一件事';
+    tasks.push({
+      key: `t${++seq}`,
+      kind: 'task',
+      source: actionPart,
+      title: filled ? title : '',
+      pending: pendingReason !== null,
+      pendingReason,
+      later: wakeHint !== null,
+      wakeAt: wakeHint?.at ?? null,
+      wakeEstimated: wakeHint !== null,
+      wakeLabel,
+      dependsOnTaskId: null,
+    });
+  }
+
+  // 担忧句里提到的行动，只在这段输入没有一件明确的事时才留作待确认；
+  // 已经有明确的事时，「怕订错日期」只是对那件事的担心，不另生成任务
+  if (tasks.every((t) => t.pending)) tasks.push(...buried);
+
+  // 关联提议：同一次输入恰好产生一件明确的事时，提议担忧随它放下；多件时不猜
+  const single = tasks.length === 1 && !tasks[0].pending ? tasks[0] : null;
+  if (single) {
+    for (const w of worries) {
+      w.release = { type: 'TASK_DONE', dueAt: null, taskKey: single.key, taskTitle: single.title };
+    }
+  }
+  return { tasks, worries };
+}
+
+/**
+ * 行动标题预填（兼容入口）：优先取不含担忧词的短句。
  * 找不到不含担忧词的候选时返回空串——要求用户填写，绝不用担忧原文兜底。
  */
 export function extractTitle(text: string): string {
