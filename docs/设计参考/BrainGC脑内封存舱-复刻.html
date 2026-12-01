@@ -541,8 +541,13 @@ function worryCard(w, idx) {
       </p>
       <p class="text-[10px] mt-1">${cond}</p>
     </div>
-    <button data-release="${w.id}" class="text-[10px] px-2.5 py-1.5 rounded-lg border border-tealMuted/40 text-teal-300 hover:bg-tealMuted/10 transition-colors shrink-0">放下</button>
+    ${canRelease(w) ? `<button data-release="${w.id}" class="text-[10px] px-2.5 py-1.5 rounded-lg border border-tealMuted/40 text-teal-300 hover:bg-tealMuted/10 transition-colors shrink-0">放下</button>` : ''}
   </div>`;
+}
+
+/** 手动放下入口仅在条件满足后出现：到期已到 / 无期限。关联任务完成走自动结算，无需按钮。 */
+function canRelease(w) {
+  return w.expired || (!w.dueAt && !w.taskId);
 }
 
 function bindChecks(container, fn) {
