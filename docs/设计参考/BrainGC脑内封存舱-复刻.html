@@ -219,8 +219,13 @@ body {
           <textarea id="editor-title" rows="2"></textarea>
         </div>
         <div>
-          <label>截止时间（当下做 · 默认 48 小时）</label>
-          <input id="editor-deadline" type="datetime-local" />
+          <label>截止时间</label>
+          <div class="flex items-center gap-1.5 text-xs text-slate-300 bg-[#0D0F12] border border-borderSubtle rounded-[10px] px-2.5 py-2">
+            <svg class="w-3.5 h-3.5 text-klein" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>48 小时后（当下做 · 固定，不可修改）</span>
+          </div>
         </div>
         <div>
           <label>标签（可多选已有，或直接输入新标签）</label>
@@ -419,6 +424,19 @@ function render() {
   const dormants = state.tasks.filter((t) => t.type === 'dormant');
   $('dormant-list').innerHTML = dormants.map(dormantCard).join('');
   bindChecks($('dormant-list'), completeTask);
+  $('dormant-list').querySelectorAll('[data-wake-edit]').forEach((el) => {
+    el.addEventListener('click', () => { state.editingWakeId = el.dataset.wakeEdit; render(); });
+  });
+  $('dormant-list').querySelectorAll('[data-wake-cancel]').forEach((el) => {
+    el.addEventListener('click', () => { state.editingWakeId = null; render(); });
+  });
+  $('dormant-list').querySelectorAll('[data-wake-save]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.wakeSave;
+      const inputEl = document.querySelector(`[data-wake-input="${id}"]`);
+      applyWakeChange(id, inputEl ? inputEl.value : '');
+    });
+  });
 
   // jars
   const jarList = $('jar-list');
@@ -470,19 +488,29 @@ function taskCard(t) {
 }
 
 function dormantCard(t) {
-  return `
-  <div class="task-item bg-card/60 border border-borderSubtle/70 rounded-xl px-3.5 py-3 flex items-center gap-3 transition-colors animate-fade-in">
-    <input type="checkbox" class="task-check" data-check="${t.id}" />
-    <div class="flex-1 min-w-0">
-      <p class="text-sm text-slate-300 truncate">${t.title}</p>
-      <p class="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+  const editing = state.editingWakeId === t.id;
+  const wakeLine = editing
+    ? `<div class="flex items-center gap-1.5 mt-1.5">
+        <input type="datetime-local" data-wake-input="${t.id}" value="${toLocalInput(t.wakeAt)}" class="bg-[#0D0F12] border border-borderSubtle rounded-lg text-[11px] text-slate-200 px-2 py-1" />
+        <button data-wake-save="${t.id}" class="text-[10px] px-2 py-1 rounded-lg bg-klein text-white">确定</button>
+        <button data-wake-cancel="${t.id}" class="text-[10px] px-2 py-1 rounded-lg border border-borderSubtle text-slate-400">取消</button>
+      </div>
+      <p class="text-[10px] text-slate-500 mt-1">不得早于 48 小时后；填早了会自动提升为当下任务</p>`
+    : `<p class="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
         <svg class="w-3 h-3 text-klein/70" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
-        休眠中 · ${fmt(t.wakeAt)} 自动唤醒
-      </p>
+        休眠中 · ${fmt(t.wakeAt)} 自动唤醒（48h 内不会浮出）
+      </p>`;
+  return `
+  <div class="task-item bg-card/60 border border-borderSubtle/70 rounded-xl px-3.5 py-3 flex items-start gap-3 transition-colors animate-fade-in">
+    <input type="checkbox" class="task-check mt-0.5" data-check="${t.id}" />
+    <div class="flex-1 min-w-0">
+      <p class="text-sm text-slate-300">${t.title}</p>
+      ${wakeLine}
     </div>
-    <span class="w-1.5 h-1.5 rounded-full bg-klein/50 shrink-0"></span>
+    ${editing ? '' : `<button data-wake-edit="${t.id}" class="text-[10px] px-2 py-1 rounded-lg border border-borderSubtle text-slate-400 hover:text-slate-200 shrink-0 mt-0.5">改时间</button>`}
+    <span class="w-1.5 h-1.5 rounded-full bg-klein/50 shrink-0 mt-1.5"></span>
   </div>`;
 }
 
@@ -511,6 +539,33 @@ function bindChecks(container, fn) {
   container.querySelectorAll('[data-check]').forEach((el) => {
     el.addEventListener('click', () => fn(el.dataset.check));
   });
+}
+
+/**
+ * 休眠任务改时间：唤醒时间不得早于 48h 后。
+ * 填了更早的时间 → 自动提升为当下任务卡（deadline 重置为 48h）。
+ */
+function applyWakeChange(id, value) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  const ts = value ? new Date(value).getTime() : NaN;
+  if (Number.isNaN(ts)) {
+    toast('时间格式不对，未修改');
+    return;
+  }
+  const minWake = Date.now() + 48 * 3600e3;
+  if (ts < minWake) {
+    t.type = 'active';
+    t.wakeAt = null;
+    t.deadline = minWake;
+    t.tags = t.tags || [];
+    toast('时间不足 48h → 已提升为当下任务卡（48h 内完成）');
+  } else {
+    t.wakeAt = ts;
+    toast(`已改到 ${fmt(ts)} 唤醒`);
+  }
+  state.editingWakeId = null;
+  render();
 }
 
 // ============================================================
@@ -588,7 +643,6 @@ function openEditor() {
   const title = input.value.trim();
   if (!title) return;
   $('editor-title').value = title;
-  $('editor-deadline').value = toLocalInput(Date.now() + 48 * 3600e3);
   $('editor-tags').value = '';
   renderTagUI();
   $('step-1-actions').classList.add('hidden');
@@ -607,7 +661,7 @@ $('editor-tags').addEventListener('input', renderTagUI);
 $('btn-editor-commit').addEventListener('click', () => {
   const title = $('editor-title').value.trim();
   if (!title) return;
-  const deadline = $('editor-deadline').value ? new Date($('editor-deadline').value).getTime() : Date.now() + 48 * 3600e3;
+  const deadline = Date.now() + 48 * 3600e3; // 当下做：固定 48h，不可修改
   const tags = [...new Set($('editor-tags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean))];
   tags.forEach((t) => { if (!state.tagPool.includes(t)) state.tagPool.push(t); });
   state.tasks.unshift({ id: 't' + Date.now(), title, type: 'active', deadline, tags });
@@ -632,8 +686,9 @@ function commitCannot(type) {
   const title = input.value.trim();
   if (!title) return;
   if (type === 'dormant') {
-    state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 7200e3 });
-    toast('已转入休眠 · 到点自动唤醒');
+    // 晚点做 = 48h 内不搞定的事：默认 3 天后唤醒（可改，但不得早于 48h）
+    state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 72 * 3600e3 });
+    toast('已转入休眠 · 默认 3 天后唤醒（可改时间，但不得早于 48h）');
   } else {
     state.jars.push({ id: 'j' + Date.now(), label: title.slice(0, 12), exposures: 0, immunity: 5, dueAt: Date.now() + 60e3, taskId: null, expired: false });
     toast('已装入密封罐 · 黑盒封存');
