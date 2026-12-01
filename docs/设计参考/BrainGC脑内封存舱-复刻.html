@@ -257,6 +257,16 @@ body {
             <span class="text-[10px] text-slate-400 font-normal">装入黑盒密封罐</span>
           </button>
         </div>
+        <!-- 罐内心事的放下条件（PRD FR-07：默认无期限，不替用户设时间） -->
+        <div id="jar-cond" class="hidden mt-3 pt-3 border-t border-borderSubtle/70 animate-fade-in flex flex-col gap-2.5">
+          <span class="text-[11px] text-slate-400">什么时候可以放下这条心事？</span>
+          <div class="radio-row text-[13px]">
+            <label><input type="radio" name="jar-cond" value="none" checked /> 不设期限（随时可放下）</label>
+            <label><input type="radio" name="jar-cond" value="time" /> 按约定时间</label>
+          </div>
+          <input id="jar-cond-time" type="datetime-local" class="hidden bg-[#0D0F12] border border-borderSubtle rounded-lg text-[11px] text-slate-200 px-2 py-1.5" />
+          <button id="btn-jar-commit" class="py-2.5 rounded-xl text-xs font-medium bg-tealMuted text-white hover:bg-teal-500 transition-all">存入密封罐</button>
+        </div>
       </div>
     </section>
 
@@ -693,20 +703,49 @@ $('btn-cannot-do').addEventListener('click', () => {
 $('btn-back-step1').addEventListener('click', () => {
   $('step-2-actions').classList.add('hidden');
   $('step-1-actions').classList.remove('hidden');
+  $('jar-cond').classList.add('hidden');
+});
+
+// 罐内心事的放下条件（PRD FR-07：默认无期限，不替用户设时间）
+function updateJarCondTime() {
+  const mode = document.querySelector('input[name="jar-cond"]:checked').value;
+  $('jar-cond-time').classList.toggle('hidden', mode !== 'time');
+}
+document.querySelectorAll('input[name="jar-cond"]').forEach((el) => {
+  el.addEventListener('change', updateJarCondTime);
+});
+
+$('btn-jar-commit').addEventListener('click', () => {
+  const title = input.value.trim();
+  if (!title) return;
+  const mode = document.querySelector('input[name="jar-cond"]:checked').value;
+  let dueAt = null;
+  if (mode === 'time') {
+    const v = $('jar-cond-time').value;
+    dueAt = v ? new Date(v).getTime() : NaN;
+    if (Number.isNaN(dueAt)) {
+      toast('时间格式不对，未存入');
+      return;
+    }
+  }
+  state.jar.worries.push({ id: 'w' + Date.now(), text: title, dueAt, taskId: null, expired: false });
+  toast('已存入情绪密封罐 · 黑盒封存，放下时才会揭示');
+  switchTab('immunity');
+  input.value = '';
+  refreshSplitButtons();
+  $('jar-cond').classList.add('hidden');
+  $('step-2-actions').classList.add('hidden');
+  $('step-1-actions').classList.remove('hidden');
+  render();
 });
 
 function commitCannot(type) {
   const title = input.value.trim();
   if (!title) return;
-  if (type === 'dormant') {
-    // 晚点做 = 48h 内不搞定的事：默认 3 天后唤醒（可改，但不得早于 48h）
-    state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 72 * 3600e3 });
-    toast('已转入休眠 · 默认 3 天后唤醒（可改时间，但不得早于 48h）');
-  } else {
-    state.jar.worries.push({ id: 'w' + Date.now(), text: title, dueAt: Date.now() + 60e3, taskId: null, expired: false });
-    toast('已存入情绪密封罐 · 黑盒封存，放下时才会揭示');
-    switchTab('immunity');
-  }
+  if (type !== 'dormant') return;
+  // 晚点做 = 48h 内不搞定的事：默认 3 天后唤醒（可改，但不得早于 48h）
+  state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 72 * 3600e3 });
+  toast('已转入休眠 · 默认 3 天后唤醒（可改时间，但不得早于 48h）');
   input.value = '';
   refreshSplitButtons();
   $('step-2-actions').classList.add('hidden');
@@ -756,9 +795,15 @@ function playRitual(opts = {}) {
   if (opts.text) text.textContent = opts.text;
   else text.textContent = '内存已释放 · 这段等待可以放下了';
 
-  // 销毁时揭示罐内记录的心事原文
+  // 销毁时揭示罐内记录的心事原文（textContent 构建，避免输入被当作 HTML）
   if (worries.length > 0) {
-    $('ritual-worry-list').innerHTML = worries.map((w) => `<li>${w}</li>`).join('');
+    const ul = $('ritual-worry-list');
+    ul.textContent = '';
+    for (const w of worries) {
+      const li = document.createElement('li');
+      li.textContent = w;
+      ul.appendChild(li);
+    }
     worriesBox.classList.remove('hidden');
   } else {
     worriesBox.classList.add('hidden');
@@ -853,8 +898,10 @@ setInterval(() => {
   let changed = false;
   for (const t of state.tasks) {
     if (t.type === 'dormant' && t.wakeAt && t.wakeAt <= Date.now()) {
+      // 自然唤醒同样生成 48h 截止的当下任务卡（与手动改时间提升一致）
       t.type = 'active';
       t.wakeAt = null;
+      t.deadline = Date.now() + 48 * 3600e3;
       changed = true;
       toast(`休眠唤醒：${t.title}`);
     }
