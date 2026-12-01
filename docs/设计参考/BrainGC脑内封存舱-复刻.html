@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>BrainGC · 脑内封存舱</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+      },
+      colors: {
+        bg: '#0D0F12',
+        card: '#16191F',
+        cardHover: '#1C2028',
+        borderSubtle: '#252A34',
+        klein: '#3B82F6',
+        tealMuted: '#14B8A6',
+      }
+    }
+  }
+}
+</script>
+<style>
+* {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+body {
+  background-color: #0D0F12;
+  color: #E2E8F0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  overscroll-behavior-y: none;
+}
+/* Custom subtle scrollbar */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: #0D0F12; }
+::-webkit-scrollbar-thumb { background: #252A34; border-radius: 4px; }
+/* Smooth animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pulseSoft {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.animate-fade-in { animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-pulse-soft { animation: pulseSoft 2.5s ease-in-out infinite; }
+.task-completing {
+  opacity: 0;
+  transform: translateX(16px);
+  transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* Ritual Canvas Overlay */
+#ritual-canvas { display: block; width: 100%; height: 100%; }
+/* Checkbox */
+.task-check {
+  appearance: none; width: 20px; height: 20px; min-width: 20px;
+  border: 2px solid #3D4454; border-radius: 6px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.2s ease; background: transparent;
+}
+.task-check:hover { border-color: #3B82F6; }
+.task-check:checked { background: #3B82F6; border-color: #3B82F6; }
+.task-check:checked::after {
+  content: ''; width: 10px; height: 6px;
+  border-left: 2px solid white; border-bottom: 2px solid white;
+  transform: rotate(-45deg) translate(0px, -1px);
+}
+.jar-check {
+  appearance: none; width: 20px; height: 20px; min-width: 20px;
+  border: 2px solid #2A4A50; border-radius: 6px; cursor: pointer;
+  transition: all 0.2s ease; background: transparent;
+}
+.jar-check:hover { border-color: #14B8A6; }
+.jar-check:checked { background: #14B8A6; border-color: #14B8A6; }
+.jar-check:checked::after {
+  content: ''; width: 10px; height: 6px;
+  border-left: 2px solid white; border-bottom: 2px solid white;
+  transform: rotate(-45deg) translate(0px, -1px);
+}
+/* Progress bar */
+.immunity-bar {
+  height: 5px; border-radius: 4px; background: #1C2028; overflow: hidden;
+}
+.immunity-fill {
+  height: 100%; border-radius: 4px;
+  background: linear-gradient(90deg, #14B8A6, #3B82F6);
+  transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+</style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-start selection:bg-klein/30 selection:text-white">
+
+<!-- Main Mobile-First Container -->
+<div class="w-full max-w-md min-h-screen flex flex-col relative pb-24 px-4 pt-5">
+
+  <!-- Header -->
+  <header class="flex items-center justify-between mb-5">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-klein/20 to-tealMuted/20 border border-klein/40 flex items-center justify-center shadow-[0_0_15px_rgba(59,130,246,0.15)]">
+        <svg class="w-4 h-4 text-klein" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-base font-semibold tracking-tight text-slate-100 leading-tight">BrainGC</h1>
+        <p class="text-[11px] text-slate-400 tracking-wide">脑内封存舱</p>
+      </div>
+    </div>
+    <button id="btn-reset-demo" class="text-xs text-slate-400 hover:text-slate-200 bg-card hover:bg-cardHover border border-borderSubtle px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5" title="重新加载演示数据">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+      </svg>
+      <span>重置演示</span>
+    </button>
+  </header>
+
+  <!-- Top Tab Switcher -->
+  <nav class="grid grid-cols-2 p-1 bg-card border border-borderSubtle rounded-xl mb-5">
+    <button id="tab-main" class="py-2 text-xs font-medium rounded-lg transition-all bg-[#232833] text-slate-100 shadow-sm">
+      分拣与执行
+    </button>
+    <button id="tab-immunity" class="py-2 text-xs font-medium rounded-lg transition-all text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5">
+      <span>抗性面板</span>
+      <span id="nav-immunity-badge" class="px-1.5 py-0.5 text-[10px] rounded-md bg-tealMuted/15 text-tealMuted font-semibold">4</span>
+    </button>
+  </nav>
+
+  <!-- ========================================== -->
+  <!-- VIEW 1: 分拣与执行 (Main Workspace) -->
+  <!-- ========================================== -->
+  <main id="view-main" class="flex-1 flex flex-col gap-5">
+
+    <!-- Demo Hint Banner -->
+    <div id="demo-hint" class="hidden bg-klein/10 border border-klein/25 rounded-xl px-3.5 py-2.5 flex items-start justify-between gap-3 animate-fade-in">
+      <p class="text-xs text-slate-300 leading-relaxed">
+        💡 试试直接勾选<span class="text-klein font-medium">【下午去投标】</span>，体验休眠任务自动唤醒 + 密封罐粒子粉碎动效
+      </p>
+      <button id="btn-close-hint" class="text-slate-400 hover:text-slate-200 p-0.5 shrink-0">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Expired Jars Ready-to-Destroy Banner -->
+    <div id="expired-banner" class="hidden bg-gradient-to-r from-klein/15 to-tealMuted/15 border border-tealMuted/40 rounded-xl p-3.5 flex items-center justify-between gap-3 animate-fade-in cursor-pointer hover:border-tealMuted/70 transition-all shadow-[0_0_20px_rgba(20,184,166,0.12)]">
+      <div class="flex items-center gap-2.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-tealMuted animate-pulse-soft shrink-0"></span>
+        <p id="expired-banner-text" class="text-xs font-medium text-teal-200">
+          有 1 个封存烦恼已到期，点击彻底销毁释放内存
+        </p>
+      </div>
+      <span class="text-xs font-semibold text-tealMuted shrink-0">销毁 &rarr;</span>
+    </div>
+
+    <!-- 1. 极速捕获与二分类分拣台 -->
+    <section class="bg-card border border-borderSubtle rounded-2xl p-4 shadow-lg shadow-black/20">
+      <textarea
+        id="thought-input"
+        rows="2"
+        placeholder="把占据大脑内存的念头倒出来..."
+        class="w-full bg-transparent text-sm text-slate-100 placeholder-slate-500 resize-none focus:outline-none leading-relaxed"
+      ></textarea>
+
+      <!-- Step 1: Primary Binary Split -->
+      <div id="step-1-actions" class="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-borderSubtle/70">
+        <button id="btn-can-do" disabled class="py-2.5 px-3 rounded-xl text-xs font-medium bg-klein text-white hover:bg-blue-500 disabled:opacity-35 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>现在能做</span>
+        </button>
+        <button id="btn-cannot-do" disabled class="py-2.5 px-3 rounded-xl text-xs font-medium bg-[#222733] text-slate-200 hover:bg-[#2A303E] border border-borderSubtle disabled:opacity-35 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+          <span>现在不能做</span>
+        </button>
+      </div>
+
+      <!-- Step 2: Secondary Split (Hidden initially) -->
+      <div id="step-2-actions" class="hidden mt-3 pt-3 border-t border-borderSubtle/70 animate-fade-in">
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-[11px] text-slate-400">归类这项暂时不能做的事：</span>
+          <button id="btn-back-step1" class="text-[11px] text-slate-400 hover:text-slate-200">返回</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btn-open-dormant" class="py-2.5 px-3 rounded-xl text-xs font-medium bg-[#1D2330] hover:bg-[#252D3D] text-blue-300 border border-klein/30 transition-all flex flex-col items-center gap-0.5">
+            <span>晚点做</span>
+            <span class="text-[10px] text-slate-400 font-normal">转入休眠 Todo</span>
+          </button>
+          <button id="btn-open-jar" class="py-2.5 px-3 rounded-xl text-xs font-medium bg-[#152527] hover:bg-[#1B3033] text-teal-300 border border-tealMuted/30 transition-all flex flex-col items-center gap-0.5">
+            <span>情绪 / 担忧</span>
+            <span class="text-[10px] text-slate-400 font-normal">装入黑盒密封罐</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 当前执行队列 (Active Queue) -->
+    <section class="flex-1 flex flex-col">
+      <div class="flex items-center justify-between mb-3 px-1">
+        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+          <span>当前执行队列</span>
+          <span id="active-count" class="px-1.5 py-0.5 rounded-md bg-card border border-borderSubtle text-slate-300 text-[10px]">0</span>
+        </h2>
+        <span class="text-[11px] text-slate-500">仅显示当下可控事项</span>
+      </div>
+
+      <div id="active-list" class="flex flex-col gap-2.5">
+        <!-- Active tasks injected here -->
+      </div>
+
+      <!-- Empty State -->
+      <div id="active-empty" class="hidden flex-1 flex flex-col items-center justify-center gap-3 py-14 animate-fade-in">
+        <div class="w-14 h-14 rounded-2xl bg-card border border-borderSubtle flex items-center justify-center">
+          <svg class="w-7 h-7 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m.707-6.364l.707.707M6.343 17.657l-.707.707M17.657 17.657l.707.707M12 7a5 5 0 00-5 5c0 1.61.42 2.95 1 4h8c.58-1.05 1-2.39 1-4a5 5 0 00-5-5z" />
+          </svg>
+        </div>
+        <p class="text-xs text-slate-500">大脑清爽 · 暂无当下可控事项</p>
+      </div>
+
+      <!-- 休眠区（收起列表） -->
+      <div id="dormant-section" class="mt-4">
+        <button id="btn-toggle-dormant" class="w-full flex items-center justify-between px-1 py-2 text-[11px] text-slate-500 hover:text-slate-300 transition-colors">
+          <span class="flex items-center gap-1.5">
+            <svg id="dormant-chevron" class="w-3 h-3 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+            <span>休眠中</span>
+            <span id="dormant-count" class="px-1.5 py-0.5 rounded-md bg-card border border-borderSubtle text-slate-400 text-[10px]">0</span>
+          </span>
+          <span>到点自动唤醒</span>
+        </button>
+        <div id="dormant-list" class="hidden flex flex-col gap-2.5 mt-1.5"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ========================================== -->
+  <!-- VIEW 2: 抗性面板 (Immunity Panel) -->
+  <!-- ========================================== -->
+  <main id="view-immunity" class="hidden flex-1 flex-col gap-5">
+    <div class="bg-card border border-borderSubtle rounded-2xl p-4">
+      <h2 class="text-xs font-semibold text-slate-300 mb-1.5">什么是抗性？</h2>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        同一个烦恼反复在心里预演，并不会解决问题，但每当你「想起它却没有被它带走」一次，对它的抗性就会累积一点。抗性满格时，这个烦恼就再也压不住你了——它会变成一个可以被彻底销毁的空罐子。
+      </p>
+    </div>
+
+    <div class="flex items-center justify-between px-1">
+      <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+        <span>密封罐</span>
+        <span id="jar-count" class="px-1.5 py-0.5 rounded-md bg-card border border-borderSubtle text-slate-300 text-[10px]">0</span>
+      </h2>
+      <span class="text-[11px] text-slate-500">内容已黑盒化 · 不可回看</span>
+    </div>
+
+    <div id="jar-list" class="flex flex-col gap-2.5"></div>
+    <div id="jar-empty" class="hidden flex-1 flex flex-col items-center justify-center gap-3 py-14 animate-fade-in">
+      <div class="w-14 h-14 rounded-2xl bg-card border border-borderSubtle flex items-center justify-center">
+        <span class="text-xl opacity-40">🏺</span>
+      </div>
+      <p class="text-xs text-slate-500">没有正在封存的烦恼</p>
+    </div>
+  </main>
+</div>
+
+<!-- ========================================== -->
+<!-- Ritual Overlay: 粒子粉碎动效 -->
+<!-- ========================================== -->
+<div id="ritual-overlay" class="hidden fixed inset-0 z-50 bg-bg/95 backdrop-blur-sm flex flex-col items-center justify-center">
+  <canvas id="ritual-canvas"></canvas>
+  <div id="ritual-center" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+    <span id="ritual-jar" class="text-6xl mb-6 transition-all duration-700">🏺</span>
+    <p id="ritual-text" class="text-sm text-slate-200 tracking-wide opacity-0 transition-opacity duration-500">内存已释放 · 这段等待可以放下了</p>
+  </div>
+  <button id="btn-ritual-done" class="absolute bottom-16 text-xs text-slate-500 hover:text-slate-300 transition-colors px-6 py-2">轻触任意处关闭</button>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-cardHover border border-borderSubtle text-slate-200 text-xs px-4 py-2.5 rounded-xl shadow-xl animate-fade-in whitespace-nowrap"></div>
+
+<script>
+// ============================================================
+// Demo 数据（虚构合成样例）
+// ============================================================
+let state = null;
+let step = 1;
+
+function demoState() {
+  const now = Date.now();
+  return {
+    hint: true,
+    tasks: [
+      { id: 't1', title: '回传投标确认邮件给老周', type: 'active', created: now - 3600e3 },
+      { id: 't2', title: '下午去投标', type: 'dormant', wakeAt: now + 90e3, jarId: 'j1' },
+    ],
+    jars: [
+      { id: 'j1', label: '投标焦虑', exposures: 4, immunity: 72, dueAt: null, taskId: 't2', expired: false },
+      { id: 'j2', label: '怕客户嫌报价高', exposures: 2, immunity: 35, dueAt: now - 60e3, taskId: null, expired: true },
+      { id: 'j3', label: '担心周五评审卡壳', exposures: 1, immunity: 15, dueAt: null, taskId: null, expired: false },
+    ],
+  };
+}
+
+const $ = (id) => document.getElementById(id);
+const fmt = (ts) => {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+// ============================================================
+// 渲染
+// ============================================================
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.add('hidden'), 2200);
+}
+
+function render() {
+  // tabs
+  const activeCount = state.tasks.filter((t) => t.type === 'active').length;
+  const dormantCount = state.tasks.filter((t) => t.type === 'dormant').length;
+  $('active-count').textContent = activeCount;
+  $('dormant-count').textContent = dormantCount;
+  $('nav-immunity-badge').textContent = state.jars.length;
+  $('jar-count').textContent = state.jars.length;
+
+  // hint
+  $('demo-hint').classList.toggle('hidden', !state.hint);
+
+  // expired banner
+  const expired = state.jars.filter((j) => j.expired);
+  $('expired-banner').classList.toggle('hidden', expired.length === 0);
+  $('expired-banner-text').textContent =
+    expired.length === 1
+      ? '有 1 个封存烦恼已到期，点击彻底销毁释放内存'
+      : `有 ${expired.length} 个封存烦恼已到期，点击彻底销毁释放内存`;
+
+  // active list
+  const actives = state.tasks.filter((t) => t.type === 'active');
+  $('active-list').innerHTML = actives.map(taskCard).join('');
+  $('active-empty').classList.toggle('hidden', actives.length > 0);
+  bindChecks($('active-list'), completeTask);
+
+  // dormant list
+  const dormants = state.tasks.filter((t) => t.type === 'dormant');
+  $('dormant-list').innerHTML = dormants.map(dormantCard).join('');
+  bindChecks($('dormant-list'), completeTask);
+
+  // jars
+  const jarList = $('jar-list');
+  jarList.innerHTML = state.jars.map(jarCard).join('');
+  $('jar-empty').classList.toggle('hidden', state.jars.length > 0);
+  jarList.querySelectorAll('[data-jar-check]').forEach((el) => {
+    el.addEventListener('click', () => destroyJar(el.dataset.jarCheck));
+  });
+}
+
+function taskCard(t) {
+  return `
+  <div class="task-item bg-card hover:bg-cardHover border border-borderSubtle rounded-xl px-3.5 py-3 flex items-center gap-3 transition-colors animate-fade-in">
+    <input type="checkbox" class="task-check" data-check="${t.id}" />
+    <div class="flex-1 min-w-0">
+      <p class="text-sm text-slate-100 truncate">${t.title}</p>
+      <p class="text-[10px] text-slate-500 mt-0.5">现在可控 · 做完即清</p>
+    </div>
+    <span class="w-1.5 h-1.5 rounded-full bg-klein shrink-0"></span>
+  </div>`;
+}
+
+function dormantCard(t) {
+  return `
+  <div class="task-item bg-card/60 border border-borderSubtle/70 rounded-xl px-3.5 py-3 flex items-center gap-3 transition-colors animate-fade-in">
+    <input type="checkbox" class="task-check" data-check="${t.id}" />
+    <div class="flex-1 min-w-0">
+      <p class="text-sm text-slate-300 truncate">${t.title}</p>
+      <p class="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+        <svg class="w-3 h-3 text-klein/70" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        休眠中 · ${fmt(t.wakeAt)} 自动唤醒
+      </p>
+    </div>
+    <span class="w-1.5 h-1.5 rounded-full bg-klein/50 shrink-0"></span>
+  </div>`;
+}
+
+function jarCard(j) {
+  return `
+  <div class="bg-card border ${j.expired ? 'border-tealMuted/50' : 'border-borderSubtle'} rounded-xl px-3.5 py-3.5 animate-fade-in">
+    <div class="flex items-center gap-3">
+      <input type="checkbox" class="jar-check" data-jar-check="${j.id}" title="销毁" />
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-sm text-slate-100 truncate">${j.label}</p>
+          <span class="text-[10px] shrink-0 ${j.expired ? 'text-tealMuted font-semibold' : 'text-slate-500'}">
+            ${j.expired ? '已到期 · 可销毁' : j.dueAt ? `${fmt(j.dueAt)} 到期` : '无期限'}
+          </span>
+        </div>
+        <div class="immunity-bar mt-2.5">
+          <div class="immunity-fill" style="width:${j.immunity}%"></div>
+        </div>
+        <p class="text-[10px] text-slate-500 mt-1.5">抗性 ${j.immunity}% · 已平静暴露 ${j.exposures} 次</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function bindChecks(container, fn) {
+  container.querySelectorAll('[data-check]').forEach((el) => {
+    el.addEventListener('click', () => fn(el.dataset.check));
+  });
+}
+
+// ============================================================
+// 交互逻辑
+// ============================================================
+function completeTask(id) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  const cards = document.querySelectorAll(`[data-check="${id}"]`);
+  cards.forEach((c) => c.closest('.task-item').classList.add('task-completing'));
+  setTimeout(() => {
+    state.tasks = state.tasks.filter((x) => x.id !== id);
+    // 唤醒语义：完成休眠任务 → 结算关联罐 → 粒子粉碎
+    if (t.jarId) {
+      const jar = state.jars.find((j) => j.id === t.jarId);
+      if (jar) {
+        jar.immunity = Math.min(100, jar.immunity + 28);
+        jar.exposures += 1;
+        if (jar.immunity >= 100 || jar.expired) {
+          state.jars = state.jars.filter((j) => j.id !== jar.id);
+          render();
+          playRitual();
+          return;
+        }
+        toast(`「${jar.label}」抗性 +28%，尚未满格，继续封存`);
+      }
+    } else {
+      toast('已完成 · 内存已清');
+    }
+    render();
+  }, 350);
+}
+
+function destroyJar(id) {
+  const jar = state.jars.find((j) => j.id === id);
+  if (!jar) return;
+  state.jars = state.jars.filter((j) => j.id !== id);
+  render();
+  playRitual();
+}
+
+// 分拣流
+const input = $('thought-input');
+function refreshSplitButtons() {
+  const has = input.value.trim().length > 0;
+  $('btn-can-do').disabled = !has;
+  $('btn-cannot-do').disabled = !has;
+}
+input.addEventListener('input', refreshSplitButtons);
+
+$('btn-can-do').addEventListener('click', () => {
+  const title = input.value.trim();
+  if (!title) return;
+  state.tasks.unshift({ id: 't' + Date.now(), title, type: 'active' });
+  input.value = '';
+  refreshSplitButtons();
+  render();
+  toast('已加入当前执行队列');
+});
+
+$('btn-cannot-do').addEventListener('click', () => {
+  $('step-1-actions').classList.add('hidden');
+  $('step-2-actions').classList.remove('hidden');
+});
+
+$('btn-back-step1').addEventListener('click', () => {
+  $('step-2-actions').classList.add('hidden');
+  $('step-1-actions').classList.remove('hidden');
+});
+
+function commitCannot(type) {
+  const title = input.value.trim();
+  if (!title) return;
+  if (type === 'dormant') {
+    state.tasks.push({ id: 't' + Date.now(), title, type: 'dormant', wakeAt: Date.now() + 7200e3 });
+    toast('已转入休眠 · 到点自动唤醒');
+  } else {
+    state.jars.push({ id: 'j' + Date.now(), label: title.slice(0, 12), exposures: 0, immunity: 5, dueAt: Date.now() + 60e3, taskId: null, expired: false });
+    toast('已装入密封罐 · 黑盒封存');
+    switchTab('immunity');
+  }
+  input.value = '';
+  refreshSplitButtons();
+  $('step-2-actions').classList.add('hidden');
+  $('step-1-actions').classList.remove('hidden');
+  render();
+}
+$('btn-open-dormant').addEventListener('click', () => commitCannot('dormant'));
+$('btn-open-jar').addEventListener('click', () => commitCannot('jar'));
+
+// Tab 切换
+function switchTab(tab) {
+  const main = tab === 'main';
+  $('tab-main').className = `py-2 text-xs font-medium rounded-lg transition-all ${main ? 'bg-[#232833] text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'}`;
+  $('tab-immunity').className = `py-2 text-xs font-medium rounded-lg transition-all flex items-center justify-center gap-1.5 ${!main ? 'bg-[#232833] text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'}`;
+  $('view-main').classList.toggle('hidden', !main);
+  $('view-main').classList.toggle('flex', main);
+  $('view-immunity').classList.toggle('hidden', main);
+  $('view-immunity').classList.toggle('flex', !main);
+}
+$('tab-main').addEventListener('click', () => switchTab('main'));
+$('tab-immunity').addEventListener('click', () => switchTab('immunity'));
+
+// 其他控件
+$('btn-close-hint').addEventListener('click', () => { state.hint = false; $('demo-hint').classList.add('hidden'); });
+$('expired-banner').addEventListener('click', () => {
+  const expired = state.jars.filter((j) => j.expired);
+  state.jars = state.jars.filter((j) => !j.expired);
+  render();
+  playRitual(expired.length > 1 ? `${expired.length} 个烦恼已销毁` : null);
+});
+$('btn-toggle-dormant').addEventListener('click', () => {
+  const list = $('dormant-list');
+  list.classList.toggle('hidden');
+  $('dormant-chevron').style.transform = list.classList.contains('hidden') ? '' : 'rotate(90deg)';
+});
+$('btn-reset-demo').addEventListener('click', () => { state = demoState(); render(); toast('演示数据已重置'); });
+
+// ============================================================
+// Ritual：密封罐粒子粉碎（canvas）
+// ============================================================
+let ritualRAF = null;
+function playRitual(textOverride) {
+  const overlay = $('ritual-overlay');
+  const canvas = $('ritual-canvas');
+  const jar = $('ritual-jar');
+  const text = $('ritual-text');
+  if (textOverride) text.textContent = textOverride;
+  else text.textContent = '内存已释放 · 这段等待可以放下了';
+
+  overlay.classList.remove('hidden');
+  jar.classList.remove('opacity-0', 'scale-50');
+  jar.style.opacity = '1';
+  text.style.opacity = '0';
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = overlay.clientWidth * dpr;
+  canvas.height = overlay.clientHeight * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const W = overlay.clientWidth;
+  const H = overlay.clientHeight;
+
+  const cx = W / 2, cy = H / 2 - 40;
+  const colors = ['#14B8A6', '#3B82F6', '#7DD3FC', '#99F6E4', '#5EEAD4'];
+  const shards = [];
+  for (let i = 0; i < 70; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.2 + Math.random() * 4.5;
+    shards.push({
+      x: cx + (Math.random() - 0.5) * 30,
+      y: cy + (Math.random() - 0.5) * 30,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 2.2,
+      size: 1.5 + Math.random() * 4,
+      color: colors[(Math.random() * colors.length) | 0],
+      rot: Math.random() * Math.PI,
+      vr: (Math.random() - 0.5) * 0.3,
+      life: 1,
+    });
+  }
+
+  let start = null;
+  const DURATION = 1900;
+  function frame(ts) {
+    if (!start) start = ts;
+    const t = (ts - start) / DURATION;
+    ctx.clearRect(0, 0, W, H);
+    for (const s of shards) {
+      s.x += s.vx;
+      s.y += s.vy;
+      s.vy += 0.09;            // 重力
+      s.vx *= 0.985;
+      s.rot += s.vr;
+      s.life = Math.max(0, 1 - t * 1.15);
+      ctx.save();
+      ctx.globalAlpha = s.life;
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rot);
+      ctx.fillStyle = s.color;
+      ctx.fillRect(-s.size / 2, -s.size / 2, s.size, s.size * 1.4);
+      ctx.restore();
+    }
+    // 罐子随进度碎裂消失
+    jar.style.opacity = String(Math.max(0, 1 - t * 2.2));
+    jar.style.transform = `scale(${Math.max(0.4, 1 - t * 0.8)}) rotate(${t * 24}deg)`;
+    if (t > 0.45) text.style.opacity = '1';
+    if (t < 1.15) {
+      ritualRAF = requestAnimationFrame(frame);
+    } else {
+      ctx.clearRect(0, 0, W, H);
+    }
+  }
+  ritualRAF = requestAnimationFrame(frame);
+}
+
+function closeRitual() {
+  $('ritual-overlay').classList.add('hidden');
+  if (ritualRAF) cancelAnimationFrame(ritualRAF);
+}
+$('ritual-overlay').addEventListener('click', closeRitual);
+$('btn-ritual-done').addEventListener('click', closeRitual);
+
+// ============================================================
+// 到期检查 + 启动
+// ============================================================
+setInterval(() => {
+  let changed = false;
+  for (const t of state.tasks) {
+    if (t.type === 'dormant' && t.wakeAt && t.wakeAt <= Date.now()) {
+      t.type = 'active';
+      t.wakeAt = null;
+      changed = true;
+      toast(`休眠唤醒：${t.title}`);
+    }
+  }
+  for (const j of state.jars) {
+    if (j.dueAt && j.dueAt <= Date.now() && !j.expired) {
+      j.expired = true;
+      changed = true;
+    }
+  }
+  if (changed) render();
+}, 3000);
+
+state = demoState();
+render();
+</script>
+</body>
+</html>
