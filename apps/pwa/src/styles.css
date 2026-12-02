@@ -1318,3 +1318,112 @@ textarea.field-input {
     scroll-behavior: auto !important;
   }
 }
+
+
+/* 首页与整理结果：雾蓝底色、柔光和半透明纸面。 */
+body {
+  background: #d8e3f2;
+}
+
+.app {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 38% 19% at 9% 67%, rgba(255, 255, 255, .7), transparent 75%),
+    radial-gradient(ellipse 48% 24% at 89% 19%, rgba(255, 255, 255, .4), transparent 76%),
+    radial-gradient(ellipse 65% 28% at 35% 91%, rgba(248, 251, 255, .48), transparent 80%),
+    linear-gradient(155deg, #dce8f7 0%, #d3e0f1 55%, #dce8f7 100%);
+}
+
+.topbar { padding-top: 12px; }
+.brand, .now .section-title, .sheet-tall .sheet-title, .sheet-tall .group-title {
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
+  color: #182b49;
+}
+.brand { font-size: 24px; font-weight: 600; }
+.brand-mark { color: #87a3c7; }
+.now .section-title {
+  margin: 56px 8px 22px;
+  font-size: 26px;
+  letter-spacing: .04em;
+}
+.now .section-title::after {
+  width: 32px;
+  height: 4px;
+  margin-top: 10px;
+  background: #88a5ca;
+}
+.task-list { gap: 12px; }
+.task-row {
+  min-height: 70px;
+  padding: 8px 8px 8px 6px;
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 17px;
+  background: rgba(247, 250, 255, .58);
+  box-shadow: 0 4px 18px rgba(94, 121, 158, .035);
+}
+.task-title { color: #1b2e4b; font-weight: 500; }
+.check { color: #405575; }
+.composer-dock { padding: 20px 0 12px; background: transparent; }
+.composer-shell {
+  align-items: flex-end;
+  border: 4px solid rgba(255, 255, 255, .65);
+  border-radius: 32px;
+  padding: 3px 4px 3px 12px;
+  background: rgba(242, 247, 255, .78);
+  box-shadow: 0 8px 24px rgba(83, 110, 147, .12), inset 0 1px 4px rgba(255, 255, 255, .65);
+}
+.composer-plus { color: #233b5c; }
+.composer-send { background: #708fb7; }
+.composer-send:disabled { opacity: .65; }
+
+.sheet-mask { background: rgba(47, 67, 96, .3); }
+.sheet-tall {
+  max-width: 520px;
+  border-radius: 30px 30px 0 0;
+  background: linear-gradient(155deg, #ecf3fc, #dce8f7);
+  box-shadow: 0 -12px 42px rgba(52, 77, 110, .13);
+}
+.sheet-tall .sheet-grab {
+  width: 42px;
+  height: 5px;
+  margin-top: 12px;
+  background: #a8bad1;
+}
+.sheet-tall .sheet-head { padding: 10px 12px 4px 24px; }
+.sheet-tall .sheet-title { font-size: 25px; letter-spacing: .035em; }
+.sheet-tall .sheet-subtitle { color: #536782; }
+.sheet-tall .sheet-body { padding: 8px 20px 20px; }
+.sheet-tall .group {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(111, 139, 176, .16);
+  border-radius: 17px;
+  background: rgba(205, 220, 239, .38);
+}
+.sheet-tall .group + .group { margin-top: 12px; }
+.sheet-tall .group-title {
+  gap: 12px;
+  margin: 0 4px 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.sheet-tall .group-icon { color: #344c6c; }
+.sheet-tall .item {
+  background: rgba(247, 250, 255, .6);
+  box-shadow: none;
+  border-radius: 12px;
+}
+.sheet-tall .item-cond { color: #465c79; }
+.sheet-tall .sheet-foot {
+  padding: 14px 20px 18px;
+  border-top: 1px solid rgba(111, 139, 176, .12);
+  background: transparent;
+}
+.sheet-tall .btn-primary {
+  background: linear-gradient(135deg, #7898bf, #587aa5);
+}
+.sheet-tall .btn-primary:hover:not(:disabled) { background: #526f96; }
+
+@media (max-height: 600px) {
+  .now .section-title { margin-top: 24px; }
+}

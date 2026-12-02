@@ -3,7 +3,7 @@ import { useFocusTrap } from '../lib/hooks';
 import type { ReleaseReason } from '../types';
 import { JarIllustration } from './JarIllustration';
 
-// 放下时的揭示卡：密封罐的样子 + 这一次放下的心事原文（只显示这一次）。
+// 放下时的反馈卡，不回显心事原文。
 // 数据已在此之前提交；这张卡只是反馈，关掉或跳过都不影响状态。
 
 const CAPTIONS: Record<string, string> = {
@@ -14,7 +14,6 @@ const CAPTIONS: Record<string, string> = {
 };
 
 export function ReleaseCard({
-  texts,
   reason,
   undoUntil,
   onUndo,
@@ -30,7 +29,6 @@ export function ReleaseCard({
   const ref = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  const listId = useId();
   const [canUndo, setCanUndo] = useState(undoUntil !== null && undoUntil > Date.now());
   useFocusTrap(ref, onDone, () => doneRef.current);
 
@@ -52,26 +50,13 @@ export function ReleaseCard({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={texts.length > 0 ? listId : undefined}
         ref={ref}
         tabIndex={-1}
       >
         <h2 id={titleId} className="reveal-title">
           已放下
         </h2>
-        <JarIllustration className="reveal-jar" />
-        {texts.length > 0 ? (
-          <>
-            <p className="reveal-lead">这次放下的心事</p>
-            <ul id={listId} className="reveal-list">
-              {texts.map((t, i) => (
-                <li key={i}>{t}</li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <p className="reveal-lead">内容已在放下时清理，这里不再显示。</p>
-        )}
+        <JarIllustration className="reveal-jar" releasing />
         <p className="reveal-caption">{(reason && CAPTIONS[reason]) ?? CAPTIONS.MANUAL}</p>
         <div className="reveal-actions">
           {canUndo && undoUntil !== null && (

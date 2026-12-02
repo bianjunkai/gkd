@@ -1,10 +1,12 @@
-// 密封罐：暖色透明玻璃质感，盖子掀开、有光。静态插图，不做碎裂动效。
+// 暖色玻璃罐；释放时碎片化作光散去。
 // 纯装饰，含义由周围文字给出。
 
-export function JarIllustration({ className }: { className?: string }) {
+import './jar-release.css';
+
+export function JarIllustration({ className, releasing = false }: { className?: string; releasing?: boolean }) {
   return (
     <svg
-      className={className}
+      className={`${className ?? ''}${releasing ? ' jar-releasing' : ''}`}
       viewBox="0 0 220 220"
       aria-hidden="true"
       focusable="false"
@@ -43,6 +45,7 @@ export function JarIllustration({ className }: { className?: string }) {
       <ellipse cx="110" cy="192" rx="78" ry="12" fill="url(#jar-floor)" />
       <ellipse cx="110" cy="195" rx="54" ry="7" fill="#2b3a52" opacity="0.18" filter="url(#jar-shadow)" />
 
+      <g className="jar-glass">
       {/* 罐身：暖色边 → 玻璃体 → 罐底暗部与光 */}
       <path
         d="M79 64 L79 75 C61 80 50 95 50 113 L50 165 C50 181 63 192 79 192 L141 192 C157 192 170 181 170 165 L170 113 C170 95 159 80 141 75 L141 64 Z"
@@ -84,7 +87,9 @@ export function JarIllustration({ className }: { className?: string }) {
       <path d="M77 60 L77 66 L143 66 L143 60" fill="#ffffff" fillOpacity="0.3" stroke="#ffffff" strokeOpacity="0.85" strokeWidth="1.3" strokeLinejoin="round" />
       <ellipse cx="110" cy="60" rx="33" ry="5" fill="#fff9ea" fillOpacity="0.55" stroke="#ffffff" strokeOpacity="0.9" strokeWidth="1.2" />
 
+      </g>
       {/* 掀开的盖子：斜着的玻璃片 */}
+      <g className="jar-lid-motion">
       <g transform="translate(57 31) rotate(-26)">
         <path d="M-36 0 a36 9.5 0 0 0 72 0 v4.5 a36 9.5 0 0 1 -72 0 z" fill="#e6c98f" fillOpacity="0.78" stroke="#ffffff" strokeOpacity="0.75" strokeWidth="1.1" />
         <ellipse cx="0" cy="0" rx="36" ry="9.5" fill="url(#jar-lid)" stroke="#ffffff" strokeOpacity="0.9" strokeWidth="1.3" />
@@ -92,6 +97,17 @@ export function JarIllustration({ className }: { className?: string }) {
         <ellipse cx="0" cy="-2.5" rx="10" ry="2.6" fill="#ffffff" fillOpacity="0.7" />
       </g>
 
+      </g>
+      {releasing && (
+        <g className="jar-fragments" fill="#fff6dc" stroke="#fffdf5" strokeWidth="0.8">
+          <path className="jar-fragment jar-fragment-1" d="M133 95 l12 -13 8 12 -11 9 z" />
+          <path className="jar-fragment jar-fragment-2" d="M148 111 l14 -11 4 16 -12 4 z" />
+          <path className="jar-fragment jar-fragment-3" d="M119 115 l11 -12 9 9 -8 12 z" />
+          <path className="jar-fragment jar-fragment-4" d="M143 130 l12 -9 6 10 -10 8 z" />
+          <path className="jar-fragment jar-fragment-5" d="M110 100 l8 -10 7 8 -6 8 z" />
+          <path className="jar-fragment jar-fragment-6" d="M157 89 l7 -8 6 9 -8 5 z" />
+        </g>
+      )}
       {/* 升起的光 */}
       <g fill="#fff1c8">
         <rect x="109" y="26" width="2.4" height="26" rx="1.2" opacity="0.55" filter="url(#jar-haze)" />

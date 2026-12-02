@@ -1,0 +1,38 @@
+/* Only the release illustration animates; the jar in the collection stays still. */
+.jar-releasing .jar-glass {
+  animation: jar-dissolve 2.8s ease-out forwards;
+}
+.jar-releasing .jar-lid-motion {
+  animation: jar-lid-drift 2.8s ease-out forwards;
+}
+.jar-fragment {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: jar-shatter 2.5s ease-out forwards;
+}
+.jar-fragment-1 { --drift-x: 30px; --drift-y: -47px; --turn: 45deg; animation-delay: .12s; }
+.jar-fragment-2 { --drift-x: 43px; --drift-y: -62px; --turn: -35deg; animation-delay: .22s; }
+.jar-fragment-3 { --drift-x: 20px; --drift-y: -70px; --turn: 60deg; animation-delay: .3s; }
+.jar-fragment-4 { --drift-x: 48px; --drift-y: -45px; --turn: 35deg; animation-delay: .38s; }
+.jar-fragment-5 { --drift-x: 15px; --drift-y: -52px; --turn: -50deg; animation-delay: .18s; }
+.jar-fragment-6 { --drift-x: 30px; --drift-y: -36px; --turn: 65deg; animation-delay: .42s; }
+@keyframes jar-dissolve {
+  0%, 15% { opacity: 1; }
+  100% { opacity: .28; }
+}
+@keyframes jar-lid-drift {
+  to { transform: translate(-7px, -9px) rotate(-5deg); opacity: .45; }
+}
+@keyframes jar-shatter {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+  18% { opacity: .95; }
+  100% { opacity: 0; transform: translate(var(--drift-x), var(--drift-y)) rotate(var(--turn)) scale(.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jar-releasing .jar-glass,
+  .jar-releasing .jar-lid-motion,
+  .jar-fragment { animation: none; }
+  .jar-releasing .jar-glass { opacity: .5; }
+  .jar-fragment { opacity: .7; }
+}

@@ -182,13 +182,13 @@ describe('任务', () => {
     expect(promptSpy).not.toHaveBeenCalled();
   });
 
-  it('完成关联的事：当场揭示心事原文，撤销后两者都恢复', async () => {
+  it('完成关联的事：不回显心事原文，撤销后两者都恢复', async () => {
     const store = makeStore();
     await seedLinked(store);
     render(<App store={store} />);
     fireEvent.click(await screen.findByRole('button', { name: '完成：查投标结果' }));
     const reveal = await screen.findByRole('dialog', { name: '已放下' });
-    expect(within(reveal).getByText('担心这次没中')).toBeTruthy();
+    expect(within(reveal).queryByText('担心这次没中')).toBeNull();
     fireEvent.click(within(reveal).getByRole('button', { name: '撤销' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(await screen.findByRole('button', { name: '完成：查投标结果' })).toBeTruthy();
@@ -244,7 +244,7 @@ describe('任务', () => {
 });
 
 describe('密封罐与放下', () => {
-  it('到期的心事只在首页给横幅；点开后由用户放下，揭示一次', async () => {
+  it('到期的心事由用户放下，释放反馈不回显原文', async () => {
     const now = Date.now();
     const store = makeStore(now);
     await store.commit('req-time', {
@@ -263,7 +263,7 @@ describe('密封罐与放下', () => {
     expect(screen.queryByText('怕答辩被问倒')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '放下' }));
     const reveal = await screen.findByRole('dialog', { name: '已放下' });
-    expect(within(reveal).getByText('怕答辩被问倒')).toBeTruthy();
+    expect(within(reveal).queryByText('怕答辩被问倒')).toBeNull();
     expect(within(reveal).getByText('已按约定放下')).toBeTruthy();
     fireEvent.click(within(reveal).getByRole('button', { name: '好' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
