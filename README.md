@@ -91,7 +91,16 @@ npm.cmd --prefix apps/pwa test       # Vitest：规则 / 存储 / 组件
 npm.cmd --prefix apps/pwa run build  # tsc --noEmit + vite build
 ```
 
-限制：未做手机真机与读屏验证；未注册 Service Worker、不加 manifest（添加到主屏幕当前是浏览器标签页形态，独立 App 窗口待交付轮补齐）。`apps/pwa/package-lock.json` 的下载地址已于 2026-12-02 从腾讯云内网镜像改写为公网 `registry.npmjs.org`（304 条，sha512 校验不变，公网全新安装验证通过）。
+限制：未做手机真机与读屏验证。`apps/pwa/package-lock.json` 的下载地址已于 2026-12-02 从腾讯云内网镜像改写为公网 `registry.npmjs.org`（304 条，sha512 校验不变，公网全新安装验证通过）。
+
+安装形态：**安卓 APK 为当前交付形态**（EdgeOne Pages 国内加速需备案，托管方案搁置）。生产构建含 manifest 与外壳 Service Worker（`public/sw.js`，仅缓存代码文件，不碰用户数据），供 PWA 形态备用。
+
+安卓壳（Capacitor 9，2026-12-02）：
+
+- 包名 `com.gkd.guike`，应用名「归刻」；**未声明任何危险权限，INTERNET 已移除**——应用在系统层面无网络能力。
+- 本机工具链：JDK 21 与 Android SDK 位于 `D:\android-toolchain\`（SDK 平台 37.0 / build-tools 36.0.0）；项目含中文路径，`android/gradle.properties` 已加 `android.overridePathCheck=true`。
+- 构建：`apps/pwa` 下 `npm run build && npx cap sync android`，然后 `apps/pwa/android` 下 `JAVA_HOME=D:/android-toolchain/jdk-21.0.13.1+2 ./gradlew assembleDebug`。产物 `apps/pwa/android/app/build/outputs/apk/debug/app-debug.apk`。
+- 更新 = 重新构建后覆盖安装（数据保留）；卸载即清空全部数据。Gradle 走腾讯镜像、Maven 走阿里云镜像。
 
 ## 配置与隐私
 
