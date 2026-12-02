@@ -22,6 +22,7 @@ When code and documents disagree, **the code is the fact and the documents are t
 ```text
 apps/miniprogram/src/     原生微信小程序：11 个页面（TS + WXML + WXSS）
 apps/web/src/             React 本地工作台（Vite）
+apps/pwa/src/             认知卸载 PWA 原型（React + IndexedDB，纯端侧）
 packages/client/src/      两端共用类型、传输与幂等客户端
 services/api/app/         FastAPI 应用：领域、存储、变更、提案、队列、备份
 services/api/tests/       后端单元、API、恢复与安全边界测试
@@ -45,7 +46,8 @@ Dependencies are already installed in this workspace. Run from the repository ro
 | `npm.cmd run api:dev` | API with source reload (only one API per data dir) |
 | `npm.cmd run dev` | Web dev server (:5173, proxies to :8000) |
 | `npm.cmd run typecheck` | TypeScript check for Web, Mini Program, shared client |
-| `npm.cmd test` | Shared-client Vitest unit tests |
+| `npm.cmd test` | Vitest: shared client + miniprogram validation + PWA logic tests |
+| `npm.cmd --prefix apps/pwa run <script>` | Cognitive-offload PWA prototype: dev (:5175) / test / build — not in the main build chain |
 | `npm.cmd run test:api` | Backend pytest (temp data in `.cache/pytest-*`) |
 | `npm.cmd run test:e2e` | Browser + Mini Program controller e2e; **build first** |
 | `npm.cmd run check` | Typecheck + unit tests + build (no backend, no e2e) |
@@ -75,7 +77,7 @@ Ruff is configured but **not installed** here, so lint and coverage are not enfo
 
 ## Testing Guidelines
 
-Frameworks: pytest (`services/api/tests/`), Vitest (`packages/client/src/*.test.ts` and `apps/miniprogram/validate.test.mjs`), and `node --test` (`tests/e2e/`).
+Frameworks: pytest (`services/api/tests/`), Vitest (`packages/client/src/*.test.ts`, `apps/miniprogram/validate.test.mjs`, and `apps/pwa/src` — component tests in `apps/pwa/src/App.test.tsx` run under the apps/pwa Vitest config), and `node --test` (`tests/e2e/`).
 
 Name tests by observable behavior, not implementation, e.g. `duplicate_submission_does_not_duplicate_tasks`, `test_undo_after_new_edit_uses_version_preview`.
 

@@ -47,7 +47,7 @@ Node 要求 ≥22.12，本次使用 24.13.1；Python 声明支持 3.12—3.14，
 | `npm.cmd run api:dev` | 启动 API 源码热重载；不能与同数据目录的另一 API 同时运行 |
 | `npm.cmd run dev` | 启动 Web 开发服务器，默认 5173，代理到本机 8000 API |
 | `npm.cmd run typecheck` | Web 与小程序 TypeScript 检查 |
-| `npm.cmd test` | 共享客户端 Vitest 单元测试 |
+| `npm.cmd test` | Vitest：共享客户端、小程序校验与 PWA 逻辑单测 |
 | `npm.cmd run test:api` | 后端 pytest；临时数据放入独立 `.cache/pytest-*` |
 | `npm.cmd run build` | 构建 Web、小程序并检查 11 个页面的静态事件绑定 |
 | `npm.cmd run test:e2e` | 使用独立临时后端运行浏览器和小程序页面逻辑测试，需先 build |
@@ -80,6 +80,19 @@ npm.cmd run build --workspace @gkd/miniprogram
 
 当前仅完成 TypeScript、静态绑定与实际页面 JS 调用真实 API 的自动化验证，尚未在官方开发工具或 iOS/Android 真机验收。
 
+## 认知卸载原型（apps/pwa）
+
+与上述 GTD MVP 并行的新方向原型：纯端侧 React + IndexedDB（独立命名空间 `gkd-cognitive-p0`），无后端、无账户、不接入外部模型；不连接 FastAPI，也不进入 `npm.cmd run build` 主构建链。需求、设计与实现记录见 [归刻-认知卸载-PRD](归刻-认知卸载-PRD.md)、[归刻-认知卸载-整体设计](归刻-认知卸载-整体设计.md) 与 [docs/认知卸载-切片A-实现记录](docs/认知卸载-切片A-实现记录.md)。
+
+```powershell
+npm.cmd --prefix apps/pwa ci         # 安装依赖
+npm.cmd --prefix apps/pwa run dev    # 开发服务器：http://localhost:5175
+npm.cmd --prefix apps/pwa test       # Vitest：规则 / 存储 / 组件
+npm.cmd --prefix apps/pwa run build  # tsc --noEmit + vite build
+```
+
+限制：未做手机真机与读屏验证；未注册 Service Worker、不加 manifest（添加到主屏幕当前是浏览器标签页形态，独立 App 窗口待交付轮补齐）。`apps/pwa/package-lock.json` 的下载地址已于 2026-12-02 从腾讯云内网镜像改写为公网 `registry.npmjs.org`（304 条，sha512 校验不变，公网全新安装验证通过）。
+
 ## 配置与隐私
 
 默认无需 `.env`。需要配置时参考 `.env.example` 创建；已有配置不要整体覆盖。密钥、真实原文、数据盘和备份均不得提交。
@@ -96,6 +109,7 @@ npm.cmd run build --workspace @gkd/miniprogram
 ```text
 apps/miniprogram/src/     原生小程序：11 个页面、运行时与样式
 apps/web/src/             React 本地工作台
+apps/pwa/src/             认知卸载 PWA 原型（React + IndexedDB，纯端侧）
 packages/client/src/      两端共用类型、传输和幂等客户端
 services/api/app/         API、领域、存储、变更、提案、队列、备份
 services/api/tests/       后端单元、API、恢复及安全边界测试
