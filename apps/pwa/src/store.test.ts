@@ -84,18 +84,48 @@ describe('commit（确认与落盘）', () => {
     expect(await s.tickWakeup()).toHaveLength(0);
   });
 
-  it('唤醒时间早于 48 小时的晚点做转为当下任务卡，截止重置', async () => {
+  it('48 小时内明确晚点做保持休眠，时间和估计标记不丢失', async () => {
     const s = makeStore();
     const d = await s.createDraft('周五查结果');
     const r = await s.commit(d.id, {
       todos: [{ key: 'a', title: '查结果', later: true, wakeAt: T0 + 24 * HOUR, wakeEstimated: true }],
       jars: [],
     });
-    expect(r.activatedKeys).toEqual(['a']);
+    expect(r.activatedKeys).toEqual([]);
     const t = (await s.listTodos())[0];
-    expect(t.status).toBe('ACTIVE');
-    expect(t.wakeAt).toBeNull();
-    expect(t.deadlineAt).toBe(T0 + ACTIVE_DEADLINE_MS);
+    expect(t.status).toBe('DORMANT');
+    expect(t.wakeAt).toBe(T0 + 24 * HOUR);
+    expect(t.wakeEstimated).toBe(true);
+    expect(t.deadlineAt).toBeNull();
+  });
+
+  it('当下任务的指定时间原样作为截止，跨 48 小时边界也不改写', async () => {
+    const s = makeStore();
+    const times = [T0 - 1, T0, T0 + 1, T0 + ACTIVE_DEADLINE_MS - 1, T0 + ACTIVE_DEADLINE_MS, T0 + ACTIVE_DEADLINE_MS + 1];
+    const r = await s.commit('active-times', {
+      todos: times.map((wakeAt, i) => ({ key: String(i), title: String(i), later: false, wakeAt })), jars: [],
+    });
+    expect(r.activatedKeys).toEqual([]);
+    const todos = await s.listTodos();
+    for (const [i, time] of times.entries()) {
+      expect(todos[i]).toMatchObject({ status: 'ACTIVE', wakeAt: null, deadlineAt: time });
+    }
+  });
+
+  it('休眠时间在 48 小时边界两侧均保留，到点后才唤醒', async () => {
+    let now = T0;
+    const s = makeStore(() => now);
+    const times = [T0 + 1, T0 + ACTIVE_DEADLINE_MS - 1, T0 + ACTIVE_DEADLINE_MS, T0 + ACTIVE_DEADLINE_MS + 1];
+    await s.commit('dormant-times', {
+      todos: times.map((wakeAt, i) => ({ key: String(i), title: String(i), later: true, wakeAt })), jars: [],
+    });
+    const todos = await s.listTodos();
+    for (const [i, time] of times.entries()) {
+      expect(todos[i]).toMatchObject({ status: 'DORMANT', wakeAt: time, deadlineAt: null });
+    }
+    expect(await s.tickWakeup()).toEqual([]);
+    now += 1;
+    expect((await s.tickWakeup()).map((t) => t.title)).toEqual(['0']);
   });
 
   it('唤醒时间不早于 48 小时的保持休眠', async () => {
@@ -267,16 +297,16 @@ describe('前置任务唤醒', () => {
     expect(t.completedAt).not.toBeNull();
   });
 
-  it('重新安排：早于 48 小时转为当下任务卡；前置无效则不改', async () => {
+  it('重新安排：48 小时内仍可休眠；前置无效则不改', async () => {
     const s = makeStore();
     const d = await s.createDraft('x');
     const r = await s.commit(d.id, { todos: [{ key: 'a', title: '任务', later: true, wakeAt: T0 + 72 * HOUR }], jars: [] });
     const id = r.todoIds[0];
-    expect(await s.rescheduleTodo(id, { wakeAt: T0 + 12 * HOUR })).toBe('active');
-    expect((await s.listTodos())[0].deadlineAt).toBe(T0 + ACTIVE_DEADLINE_MS);
+    expect(await s.rescheduleTodo(id, { wakeAt: T0 + 12 * HOUR, wakeEstimated: true })).toBe('dormant');
+    expect((await s.listTodos())[0]).toMatchObject({ status: 'DORMANT', wakeAt: T0 + 12 * HOUR, wakeEstimated: true, deadlineAt: null });
     expect(await s.rescheduleTodo(id, { dependsOnTaskId: 'nope' })).toBe('invalid_dependency');
     expect(await s.rescheduleTodo(id, { dependsOnTaskId: id })).toBe('invalid_dependency');
-    expect((await s.listTodos())[0].status).toBe('ACTIVE');
+    expect((await s.listTodos())[0]).toMatchObject({ status: 'DORMANT', wakeAt: T0 + 12 * HOUR, wakeEstimated: true });
   });
 });
 

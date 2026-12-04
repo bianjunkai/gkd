@@ -137,7 +137,7 @@ export function WakeFields({
 }) {
   let timeHint: ReactNode = '选一个时间';
   if (value.wakeAt !== null && value.wakeAt < now + ACTIVE_DEADLINE_MS) {
-    timeHint = '早于 48 小时，会直接放进现在能做';
+    timeHint = '按所选时间唤醒；不会因时间早于 48 小时而改变去向';
   } else if (value.estimated && value.label) {
     timeHint = `按「${value.label}」预计，可修改`;
   }
@@ -214,7 +214,7 @@ export function ReleaseFields({
             onChange={(taskKey) => onChange({ ...value, taskKey })}
             emptyText="没有进行中的任务可以关联。不会为了关联而新建任务。"
           />
-          <p className="field-hint">完成这件事时，这条心事会放下并揭示一次内容。</p>
+          <p className="field-hint">完成这件事时，这条心事会按关联规则放下。</p>
         </>
       )}
       {value.type === 'TIME' && (

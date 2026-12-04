@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
-import { propose, type Proposals, type ReleaseChoice } from '../pipeline';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { judgeWithJev, suggestAssociationWithJev } from '../jev';
+import { propose, proposeWithJev, type Proposals, type ReleaseChoice } from '../pipeline';
 import type { AppStore, CommitPlan, CommitResult } from '../store';
 import type { CaptureDraft } from '../types';
 import { fmtWhen } from '../lib/time';
@@ -71,6 +72,7 @@ function fromProposals(p: Proposals): Item[] {
 }
 
 function problemOf(it: Item): string | null {
+  if (it.pending) return '请先核对并确认此项';
   if (!it.text.trim()) return it.kind === 'task' ? '写下要做的事' : '写下担忧的内容';
   if (it.kind === 'task' && it.later) {
     if (it.wake.by === 'time' && it.wake.wakeAt === null) return '选一个唤醒时间，或改为等前置任务';
@@ -89,10 +91,10 @@ function toPlan(items: Item[]): CommitPlan {
     .filter((i) => i.kind === 'task')
     .map((i) => ({
       key: i.key,
-      title: i.text.trim(),
+      title: i.text,
       later: i.later,
-      wakeAt: i.later && i.wake.by === 'time' ? i.wake.wakeAt : null,
-      wakeEstimated: i.later && i.wake.by === 'time' ? i.wake.estimated : false,
+      wakeAt: i.wake.by === 'time' ? i.wake.wakeAt : null,
+      wakeEstimated: i.wake.by === 'time' ? i.wake.estimated : false,
       dependsOnTaskId: i.later && i.wake.by === 'task' ? keyOf(i.wake.dependsOn) : null,
     }));
   const jars = items
@@ -107,6 +109,8 @@ function toPlan(items: Item[]): CommitPlan {
 }
 
 export function ResultSheet({
+  jevEnabled,
+  jevKey,
   draft,
   existing,
   now,
@@ -115,6 +119,8 @@ export function ResultSheet({
   onCommitted,
   onKept,
 }: {
+  jevEnabled: boolean;
+  jevKey: string;
   draft: CaptureDraft;
   /** 已在进行中的任务，可作为关联或前置 */
   existing: Candidate[];
@@ -130,15 +136,83 @@ export function ResultSheet({
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [footNote, setFootNote] = useState<string | null>(null);
+  const [judgment, setJudgment] = useState<Awaited<ReturnType<typeof judgeWithJev>> | null>(null);
+  const [jevStatus, setJevStatus] = useState<'idle' | 'loading' | 'failed' | 'done'>('idle');
+  const edited = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  const associationRequest = useRef<AbortController | null>(null);
+  const [association, setAssociation] = useState<{ key: string; id: string | null; snapshot: string } | null>(null);
+  const [associationLoading, setAssociationLoading] = useState<string | null>(null);
+  const latest = useRef({ items, existing, jevEnabled, jevKey, draftId: draft.id });
+  latest.current = { items, existing, jevEnabled, jevKey, draftId: draft.id };
+  const revision = useRef({ signature: '', value: 0 });
+  const signature = JSON.stringify({ items, existing, jevEnabled, jevKey, draftId: draft.id });
+  if (revision.current.signature !== signature) revision.current = { signature, value: revision.current.value + 1 };
+  const snapshotOf = (key: string) => JSON.stringify({ revision: revision.current.value, draftId: latest.current.draftId, enabled: latest.current.jevEnabled, credential: latest.current.jevKey, worry: latest.current.items.find(i => i.key === key), tasks: latest.current.items.filter(i => i.kind === 'task').map(i => [i.key, i.text]), existing: latest.current.existing });
 
-  const update = (key: string, patch: Partial<Item>) =>
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+    associationRequest.current?.abort();
+    associationRequest.current = null;
+  }, [draft.id, jevEnabled, jevKey]);
+
+  useEffect(() => { setAssociationLoading(null); setAssociation(null); }, [draft.id, jevEnabled, jevKey]);
+
+  async function checkWithJev() {
+    if (!jevEnabled || !jevKey.trim()) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const startRevision = revision.current.value;
+    setJudgment(null);
+    setJevStatus('loading');
+    try {
+      const result = await judgeWithJev(draft.text, jevKey.trim(), controller.signal, undefined, new Date(now));
+      if (request.current !== controller || controller.signal.aborted) return;
+      setJudgment(result);
+      if (!edited.current && startRevision === revision.current.value) setItems(fromProposals(proposeWithJev(draft.text, result, new Date(now))));
+      else setFootNote('判断期间提案已修改，未覆盖你的编辑；请自行核对判断。');
+      setJevStatus('done');
+    } catch {
+      if (request.current !== controller || controller.signal.aborted) return;
+      setJevStatus('failed');
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  const update = (key: string, patch: Partial<Item>) => {
+    edited.current = true;
     setItems((prev) => prev.map((i) => (i.key === key ? { ...i, ...patch } : i)));
+  };
 
   function candidatesFor(selfKey: string): Candidate[] {
     const fromInput: Candidate[] = items
       .filter((i) => i.kind === 'task' && i.key !== selfKey && i.text.trim())
       .map((i) => ({ id: refOf(i.key), title: i.text.trim() }));
     return [...fromInput, ...existing];
+  }
+
+  async function suggestAssociation(it: Item) {
+    if (!jevEnabled || !jevKey.trim() || it.release.type !== 'TASK_DONE' || it.release.taskKey !== null) return;
+    associationRequest.current?.abort();
+    const controller = new AbortController();
+    associationRequest.current = controller;
+    const snapshot = snapshotOf(it.key);
+    setAssociation(null);
+    setAssociationLoading(it.key);
+    try {
+      const id = await suggestAssociationWithJev(it.text, candidatesFor(it.key), jevKey, controller.signal);
+      if (associationRequest.current !== controller || controller.signal.aborted || snapshot !== snapshotOf(it.key)) return;
+      setAssociation({ key: it.key, id, snapshot });
+    } catch { /* manual selection remains available */ }
+    finally { if (associationRequest.current === controller) { associationRequest.current = null; setAssociationLoading(null); } }
+  }
+  function adoptAssociation(key: string, id: string, snapshot: string) {
+    if (snapshot !== snapshotOf(key) || !candidatesFor(key).some(c => c.id === id)) return;
+    setItems(prev => prev.map(i => i.key === key && i.kind === 'worry' && i.release.type === 'TASK_DONE' && i.release.taskKey === null ? { ...i, release: { ...i.release, taskKey: id }, notice: null } : i));
+    setAssociation(null);
   }
 
   function titleOf(ref: string | null): string {
@@ -165,6 +239,7 @@ export function ResultSheet({
   }
 
   function remove(key: string) {
+    edited.current = true;
     const target = items.find((i) => i.key === key);
     setItems((prev) => prev.filter((i) => i.key !== key));
     if (editing === key) setEditing(null);
@@ -172,6 +247,7 @@ export function ResultSheet({
   }
 
   function switchKind(key: string) {
+    edited.current = true;
     const target = items.find((i) => i.key === key);
     setItems((prev) =>
       prev.map((i) =>
@@ -300,6 +376,21 @@ export function ResultSheet({
 
   return (
     <Sheet title="整理结果" subtitle="按本地规则预选，核对后确认" onClose={onClose} footer={footer} tall>
+      {jevEnabled && (
+        <div className="jev-panel">
+          <p className="muted">可选判断会将这条原始输入发送至 OpenRouter 和 TypeSafe。它不提取文字；返回后形成可编辑提案，并判断未来 48 小时是否该做；不会覆盖请求期间的编辑，保存仍需你确认。</p>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={!jevKey.trim() || jevStatus === 'loading'} onClick={() => void checkWithJev()}>
+            {jevStatus === 'loading' ? '判断中…' : '发送此条并获取 Jev 判断'}
+          </button>
+          {!jevKey.trim() && <p className="field-hint">请先在设置中填写 OpenRouter 密钥。</p>}
+          <div role="status" aria-live="polite">
+            {jevStatus === 'failed' && <p className="field-hint is-error">Jev 判断失败，仍使用以下本地规则提案，请自行核对。</p>}
+            {jevStatus === 'done' && judgment && judgment.action === 'uncertain' && judgment.worry === 'uncertain' && judgment.within48Hours === 'uncertain' && <p className="field-hint is-error">未获得明确判断：可能是服务失败、超时或模型不确定。仍使用以下本地规则提案，请自行核对。</p>}
+            {jevStatus === 'done' && judgment && <p className="field-hint">Jev 判断（是／否／不确定）：行动 {judgment.action === 'yes' ? '是' : judgment.action === 'no' ? '否' : '不确定'}；担忧 {judgment.worry === 'yes' ? '是' : judgment.worry === 'no' ? '否' : '不确定'}；未来 48 小时该做 {judgment.within48Hours === 'yes' ? '是' : judgment.within48Hours === 'no' ? '否' : '不确定'}。请自行核对并编辑。</p>}
+          </div>
+
+        </div>
+      )}
       {items.length === 0 ? (
         <p className="empty">没有要放入的内容。可以保存草稿，稍后再整理。</p>
       ) : (
@@ -370,7 +461,7 @@ export function ResultSheet({
                             rows={2}
                             value={it.text}
                             onChange={(e) =>
-                              update(it.key, { text: e.target.value, pending: false, pendingReason: null })
+                              update(it.key, { text: e.target.value })
                             }
                           />
                         </div>
@@ -395,12 +486,24 @@ export function ResultSheet({
                             )}
                           </>
                         ) : (
+                          <>
                           <ReleaseFields
                             value={it.release}
                             onChange={(release) => update(it.key, { release, notice: null })}
                             candidates={candidatesFor(it.key)}
                           />
+                          {jevEnabled && it.release.type === 'TASK_DONE' && it.release.taskKey === null && (
+                            <div>
+                              <p className="field-hint">可选：发送此担忧和最多 10 个任务标题（每个最多 120 字）至 OpenRouter 和 TypeSafe，获取关联建议；不会自动关联或放下。超过 500 字的担忧不能发送。</p>
+                              <button type="button" className="btn btn-sm btn-ghost" disabled={!jevKey.trim() || !it.text.trim() || it.text.length > 500 || !candidatesFor(it.key).length || associationLoading !== null} onClick={() => void suggestAssociation(it)}>{associationLoading === it.key ? '建议获取中…' : '发送并获取关联建议'}</button>
+                              {association?.key === it.key && association.snapshot === snapshotOf(it.key) && (association.id
+                                ? <p className="field-hint">建议：{titleOf(association.id)} <button type="button" className="btn-link" onClick={() => adoptAssociation(it.key, association.id!, association.snapshot)}>采用此关联</button></p>
+                                : <p className="field-hint">没有明确建议（也可能是请求失败），请手动选择。</p>)}
+                            </div>
+                          )}
+                          </>
                         )}
+                        {it.pending && <button type="button" className="btn btn-sm btn-ghost" onClick={() => update(it.key, { pending: false, pendingReason: null })}>确认此项</button>}
                         <div className="item-editor-foot">
                           <button type="button" className="btn-link" onClick={() => switchKind(it.key)}>
                             {it.kind === 'task' ? '改为担忧' : '改为待办'}

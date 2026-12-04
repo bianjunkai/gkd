@@ -6,6 +6,11 @@ import { TrashIcon } from './Icons';
 
 // 设置：没放好的记录、偏好、数据与隐私。都是低干扰的次级入口。
 export function SettingsView({
+  jevEnabled,
+  setJevEnabled,
+  jevKey,
+  setJevKey,
+  jevKeyStorageError,
   drafts,
   now,
   reduceMotion,
@@ -14,6 +19,11 @@ export function SettingsView({
   onDeleteDraft,
   onClearAll,
 }: {
+  jevEnabled: boolean;
+  setJevEnabled: (v: boolean) => void;
+  jevKey: string;
+  setJevKey: (v: string) => void;
+  jevKeyStorageError: boolean;
   drafts: CaptureDraft[];
   now: number;
   reduceMotion: boolean;
@@ -63,12 +73,27 @@ export function SettingsView({
         </label>
       </section>
 
+      <section className="panel" aria-labelledby="s-jev">
+        <h2 id="s-jev" className="section-title">可选的 Jev 判断</h2>
+        <p className="muted">默认关闭。启用并在整理时主动请求后，原始输入会通过 OpenRouter 发送给 TypeSafe 的 Jev 服务；请勿发送不愿分享的敏感内容。服务方可能按其政策处理数据。</p>
+        <label className="field">
+          <span className="field-label">你的 OpenRouter API 密钥（保存在本机）</span>
+          <input className="field-input" type="password" autoComplete="off" value={jevKey} onChange={(e) => setJevKey(e.target.value)} />
+        </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={jevEnabled} onChange={(e) => setJevEnabled(e.target.checked)} />
+          <span>启用可选 Jev 判断</span>
+        </label>
+        {jevKeyStorageError && <p role="alert">无法保存密钥，仅本次运行可用。</p>}
+        <p className="muted">密钥保存在设备的应用／浏览器存储中，并非硬件加密；清空输入可删除。每次启动后需重新启用，判断仍须自行核对。</p>
+      </section>
+
       <section className="panel" aria-labelledby="s-data">
         <h2 id="s-data" className="section-title">
           数据与隐私
         </h2>
-        <p className="muted">任务和心事只存在这台设备的浏览器里，不上传，也不需要登录。清除站点数据后无法找回。</p>
-        <p className="muted">整理结果是本地规则预选，不是模型判断；拿不准的地方会留给你确认。</p>
+        <p className="muted">任务和心事保存在这台设备的浏览器里，清除站点数据后无法找回。默认不上传；使用可选 Jev 判断时，输入会发送给上述服务方。</p>
+        <p className="muted">整理结果是本地规则预选；可选模型仅提供判断参考，不提取内容。请自行核对。</p>
         <button type="button" className="btn btn-ghost is-danger" onClick={() => setConfirmClear(true)}>
           清空本地资料
         </button>

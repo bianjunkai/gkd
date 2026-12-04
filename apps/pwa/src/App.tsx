@@ -17,6 +17,10 @@ import { Toasts, type ToastItem } from './components/Toasts';
 import type { Candidate } from './components/editors';
 
 const defaultStore = new AppStore(idbDriver());
+const JEV_KEY_STORAGE = 'gkd-openrouter-key';
+function readJevKey(): string {
+  try { return localStorage.getItem(JEV_KEY_STORAGE) ?? ''; } catch { return ''; }
+}
 
 // 放下时交还的原文只在内存里留到揭示卡显示为止，不进事件、日志或存储。
 const revealTexts = new Map<string, string>();
@@ -51,6 +55,18 @@ export default function App({ store = defaultStore }: { store?: AppStore }) {
   const [reveal, setReveal] = useState<RevealState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [storageError, setStorageError] = useState(false);
+  // 用户选择将密钥保存在本机；每次启动仍需主动启用并手动发送。
+  const [jevEnabled, setJevEnabled] = useState(false);
+  const [jevKey, setJevKeyState] = useState(readJevKey);
+  const [jevKeyStorageError, setJevKeyStorageError] = useState(false);
+  const setJevKey = (value: string) => {
+    setJevKeyState(value);
+    try {
+      if (value) localStorage.setItem(JEV_KEY_STORAGE, value);
+      else localStorage.removeItem(JEV_KEY_STORAGE);
+      setJevKeyStorageError(false);
+    } catch { setJevKeyStorageError(true); }
+  };
   const [reduceMotion, setReduceMotion] = useReduceMotion();
   const appRef = useRef<HTMLDivElement>(null);
 
@@ -358,6 +374,11 @@ export default function App({ store = defaultStore }: { store?: AppStore }) {
         {view === 'settings' && (
           <SubPage title="设置" onBack={() => setView('home')}>
             <SettingsView
+              jevEnabled={jevEnabled}
+              setJevEnabled={setJevEnabled}
+              jevKey={jevKey}
+              setJevKey={setJevKey}
+              jevKeyStorageError={jevKeyStorageError}
               drafts={drafts}
               now={now}
               reduceMotion={reduceMotion}
@@ -388,6 +409,9 @@ export default function App({ store = defaultStore }: { store?: AppStore }) {
 
       {overlay?.type === 'result' && (
         <ResultSheet
+          key={overlay.draft.id}
+          jevEnabled={jevEnabled}
+          jevKey={jevKey}
           draft={overlay.draft}
           existing={bindable}
           now={now}

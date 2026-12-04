@@ -17,7 +17,7 @@ import type {
 /** 入罐撤销窗与「任务完成触发的放下」撤销窗，均为 10 秒。 */
 export const UNDO_WINDOW_MS = 10_000;
 
-/** 当下任务卡的固定截止（PRD v1.2 FR-03/04）：入队起 48 小时，不可修改。 */
+/** 未指定时间的当下任务卡默认截止：入队起 48 小时。 */
 export const ACTIVE_DEADLINE_MS = 48 * 3600_000;
 
 const EVENT_TYPE = 'JAR_ENTRY_RELEASED';
@@ -36,7 +36,7 @@ export interface CommitPlanTodo {
   /** 提案内稳定键，供本次心事关联或前置引用 */
   key: string;
   title: string;
-  /** true=晚点做；唤醒时间早于 48 小时时转为当下任务卡 */
+  /** true=晚点做；false=当下任务，指定的 wakeAt 保存为截止时间 */
   later: boolean;
   wakeAt?: number | null;
   wakeEstimated?: boolean;
@@ -63,7 +63,7 @@ export interface CommitResult {
   jarIds: string[];
   /** 相同请求重放时为 true，不重复创建 */
   replayed: boolean;
-  /** 因唤醒时间早于 48 小时而转为当下任务卡的任务 key */
+  /** 兼容旧调用方；不再自动转换，始终为空 */
   activatedKeys: string[];
 }
 
@@ -102,7 +102,7 @@ export class AppStore {
 
   /**
    * 任何一项关联无效时整次提交不落盘（抛错），草稿保留待修正。
-   * 晚点做且按时间唤醒的，唤醒时间早于 48 小时即转为当下任务卡（截止重置）。
+   * 按提案选择去向；当下任务指定的时间作为截止时间，否则默认 48 小时。
    */
   async commit(requestId: string, plan: CommitPlan): Promise<CommitResult> {
     const n = this.now();
@@ -123,8 +123,7 @@ export class AppStore {
         const depRef = t.later ? (t.dependsOnTaskId ?? null) : null;
         const depId = depRef ? (keyToId.get(depRef) ?? depRef) : null;
         const wakeAt = t.later ? (t.wakeAt ?? null) : null;
-        const asActive = !t.later || (!depId && wakeAt !== null && wakeAt < n + ACTIVE_DEADLINE_MS);
-        if (t.later && asActive) activatedKeys.push(t.key);
+        const asActive = !t.later;
         created.push({
           id: ids[i],
           title: t.title,
@@ -135,7 +134,7 @@ export class AppStore {
           completedAt: null,
           revision: 1,
           createdAt: n,
-          deadlineAt: asActive ? n + ACTIVE_DEADLINE_MS : null,
+          deadlineAt: asActive ? (t.wakeAt ?? n + ACTIVE_DEADLINE_MS) : null,
         });
       }
 
@@ -352,13 +351,12 @@ export class AppStore {
 
   /**
    * 重新安排：按时间唤醒、等前置任务、或不设条件休眠。
-   * 按时间的唤醒早于 48 小时 → 转为当下任务卡（截止重置）。前置无效则不改并返回 invalid_dependency。
+   * 明确重新休眠，不按 48 小时阈值改写；前置无效则不改并返回 invalid_dependency。
    */
   async rescheduleTodo(
     id: string,
     opts: { wakeAt?: number | null; wakeEstimated?: boolean; dependsOnTaskId?: string | null },
   ): Promise<'dormant' | 'active' | 'invalid_dependency' | 'not_found'> {
-    const n = this.now();
     return this.driver.transact(['todos'], async (tx) => {
       const cur = await tx.get<Todo>('todos', id);
       if (!cur || (cur.status !== 'ACTIVE' && cur.status !== 'DORMANT')) return 'not_found';
@@ -368,17 +366,16 @@ export class AppStore {
         if (!dep || !isBindable(dep.status)) return 'invalid_dependency';
       }
       const wakeAt = opts.wakeAt ?? null;
-      const asActive = !depId && wakeAt !== null && wakeAt < n + ACTIVE_DEADLINE_MS;
       await tx.put('todos', {
         ...cur,
-        status: asActive ? 'ACTIVE' : 'DORMANT',
-        wakeAt: asActive ? null : wakeAt,
-        wakeEstimated: asActive ? false : (opts.wakeEstimated ?? false),
-        dependsOnTaskId: asActive ? null : depId,
-        deadlineAt: asActive ? n + ACTIVE_DEADLINE_MS : null,
+        status: 'DORMANT',
+        wakeAt,
+        wakeEstimated: opts.wakeEstimated ?? false,
+        dependsOnTaskId: depId,
+        deadlineAt: null,
         revision: cur.revision + 1,
       });
-      return asActive ? 'active' : 'dormant';
+      return 'dormant';
     });
   }
 

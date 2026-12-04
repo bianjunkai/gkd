@@ -1,3 +1,4 @@
+import type { JevJudgment } from './jev';
 // 本地规则管线：只做保守的提案，任何去向都由用户确认。
 // 边界：缺时点不造日期；时间词只在无否定、无歧义时给出「预计」提示；
 // 行动与担忧按句内片段拆分，可同时产生多条；担忧原文绝不作为行动标题兜底；
@@ -47,7 +48,7 @@ export interface WorryProposal extends ProposalBase {
   kind: 'worry';
   /** 担忧内容（可编辑），绝不复制到任务标题 */
   text: string;
-  /** 放下条件：同一次输入恰好产生一件事时提议关联该任务，否则待选择 */
+  /** 放下条件由用户选择，不根据任务数量推断关联 */
   release: { type: ReleaseChoice; dueAt: number | null; taskKey: string | null; taskTitle: string | null };
 }
 
@@ -74,10 +75,6 @@ const TRAIL_FILLER_RE = /(?:我|我们|自己|心里|心里头|就|都|也|还�
 const LEAD_TASK_RE = /^(?:我(?:们)?(?:要|得|需要|想去?|打算|准备|会|应该|可以|能)|要|得|需要|记得|别忘了?|记得要|帮忙|帮我|请|麻烦|准备|打算|计划)+/;
 /** 句首被否定的担忧（「不用担心明天交材料」里的「不用担心」） */
 const LEAD_NEGWORRY_RE = /^(?:不|别|无需|不用|不必)(?:太|用|再|总是)?\s*(?:担心|怕|慌|紧张|焦虑|不安|愁)[，,、\s]*/;
-/** 句首的时间表达（「周五」「明天下午三点前」） */
-const LEAD_TIME_RE =
-  /^(?:大后天|后天|明天|今天|今晚|下(?:周|星期|礼拜)(?:[一二三四五六日天])?|(?:周|星期|礼拜)[一二三四五六日天])(?:的)?(?:上午|下午|晚上|中午|早上|傍晚)?(?:[一二两三四五六七八九十\d]{1,3}[点时](?:半|[一二两三四五六七八九十\d]{1,3}分)?|\d{1,2}:\d{2})?(?:之前|以前|前|以后|之后|后)?[，,、\s]*/;
-
 const WEEKDAY_MAP: Record<string, number> = {
   一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0,
 };
@@ -156,7 +153,9 @@ function detectWake(text: string, now: Date): { wakeHint: WakeHint | null; wakeL
   const thisWeek = text.match(/(?:周|星期|礼拜)([一二三四五六日天])/);
   if (nextWeek) {
     const day = WEEKDAY_MAP[nextWeek[1]];
-    found.push({ offset: 7 + nextWeekdayDiff(now, day), label: `下周${nextWeek[1]}` });
+    const todayFromMonday = (now.getDay() + 6) % 7;
+    const targetFromMonday = (day + 6) % 7;
+    found.push({ offset: 7 - todayFromMonday + targetFromMonday, label: `下周${nextWeek[1]}` });
   } else if (thisWeek) {
     const day = WEEKDAY_MAP[thisWeek[1]];
     found.push({ offset: nextWeekdayDiff(now, day), label: `周${thisWeek[1]}` });
@@ -197,12 +196,11 @@ export function analyzeInput(text: string, now: Date = new Date()): RouteHint {
 function cleanTitle(part: string): string {
   const t = part
     .replace(LEAD_NEGWORRY_RE, '')
-    .replace(LEAD_TIME_RE, '')
     .replace(LEAD_TASK_RE, '')
     .replace(LEAD_FILLER_RE, '')
     .replace(/[，,。、；;！？\s]+$/, '')
     .trim();
-  return t.length > 30 ? t.slice(0, 30) : t;
+  return t;
 }
 
 /** 句内最早的一处担忧词；被否定修饰的（「不用担心」）跳过。 */
@@ -225,7 +223,7 @@ const UNSET_RELEASE: WorryProposal['release'] = { type: 'UNSET', dueAt: null, ta
 export function propose(text: string, now: Date = new Date()): Proposals {
   const tasks: TaskProposal[] = [];
   const worries: WorryProposal[] = [];
-  const buried: TaskProposal[] = [];
+  const buried: Array<{ task: TaskProposal; explicit: boolean }> = [];
   let seq = 0;
 
   for (const clause of splitSegments(text)) {
@@ -256,12 +254,14 @@ export function propose(text: string, now: Date = new Date()): Proposals {
           pendingReason: null,
           release: { ...UNSET_RELEASE },
         });
-        // 担忧句里还提到一件可能要做的事：先记下，整段输入没有明确的事时再单独留作待确认
+        // 显式行动引导词后的内容可作为独立候选；其他模糊提及仅在没有明确任务时保留。
         const buriedText = after.slice(cue.length).replace(WAIT_RE, '');
         if (ACTION_RE.test(buriedText)) {
-          const title = cleanTitle(buriedText);
-          if (title) {
-            buried.push({
+          const explicitPart = buriedText.match(/(?<!不|无|别)(?:我要|我得|我需要|我打算|我准备|需要|记得|别忘了|打算|准备|计划)(.+)/);
+          const candidate = explicitPart ? explicitPart[1] : buriedText;
+          const title = cleanTitle(candidate);
+          if (explicitPart && title && ACTION_RE.test(title) && !WORRY_RE.test(title)) {
+            buried.push({ explicit: !!explicitPart, task: {
               key: `t${++seq}`,
               kind: 'task',
               source: after,
@@ -273,7 +273,7 @@ export function propose(text: string, now: Date = new Date()): Proposals {
               wakeEstimated: false,
               wakeLabel: null,
               dependsOnTaskId: null,
-            });
+            } });
           }
         }
       }
@@ -302,24 +302,17 @@ export function propose(text: string, now: Date = new Date()): Proposals {
       pending: pendingReason !== null,
       pendingReason,
       later: wakeHint !== null,
-      wakeAt: wakeHint?.at ?? null,
-      wakeEstimated: wakeHint !== null,
+      wakeAt: parseClockTime(actionPart) ? wakeHint?.at ?? null : null,
+      wakeEstimated: !!wakeHint && !!parseClockTime(actionPart),
       wakeLabel,
       dependsOnTaskId: null,
     });
   }
 
-  // 担忧句里提到的行动，只在这段输入没有一件明确的事时才留作待确认；
-  // 已经有明确的事时，「怕订错日期」只是对那件事的担心，不另生成任务
-  if (tasks.every((t) => t.pending)) tasks.push(...buried);
+  const noClearTask = tasks.every((t) => t.pending);
+  tasks.push(...buried.filter((item) => item.explicit || noClearTask).map((item) => item.task));
 
-  // 关联提议：同一次输入恰好产生一件明确的事时，提议担忧随它放下；多件时不猜
-  const single = tasks.length === 1 && !tasks[0].pending ? tasks[0] : null;
-  if (single) {
-    for (const w of worries) {
-      w.release = { type: 'TASK_DONE', dueAt: null, taskKey: single.key, taskTitle: single.title };
-    }
-  }
+  if (worries.length === 0 && tasks.length > 0) return { tasks: [{ ...tasks[0], source: text, title: text }], worries };
   return { tasks, worries };
 }
 
@@ -332,4 +325,32 @@ export function extractTitle(text: string): string {
   const clean = segments.find((s) => !WORRY_RE.test(s));
   if (!clean) return '';
   return clean.length > 30 ? clean.slice(0, 30) : clean;
+}
+
+/** Structured judgments create editable proposals, never commits. */
+export function proposeWithJev(text: string, j: JevJudgment, now: Date = new Date()): Proposals {
+  const local = propose(text, now);
+  const mixed = j.action === 'yes' && j.worry === 'yes';
+  const pending = (reason: string) => ({ pending: true, pendingReason: reason });
+  let tasks: TaskProposal[] = [];
+  let worries: WorryProposal[] = [];
+  if (j.action !== 'no') {
+    if (j.action === 'yes' && j.worry === 'no') {
+      const { wakeHint, wakeLabel } = detectWake(text, now);
+      tasks = [{ key: 'jev-task', kind: 'task', source: text, title: text, pending: false, pendingReason: null, later: false, wakeAt: wakeHint?.at ?? null, wakeEstimated: !!wakeHint, wakeLabel, dependsOnTaskId: null }];
+    } else {
+      tasks = local.tasks.map(t => ({ ...t, ...pending(mixed ? '请核对拆分出的任务和去向' : '类别或任务内容不确定，请核对') }));
+      if (!tasks.length && j.action === 'yes') tasks = [{ key: 'jev-task', kind: 'task', source: text, title: '', ...pending('未能安全拆分任务，请填写'), later: false, wakeAt: null, wakeEstimated: false, wakeLabel: null, dependsOnTaskId: null }];
+    }
+    tasks = tasks.map(t => ({ ...t, ...(!parseClockTime(t.source) ? { wakeAt: null, wakeEstimated: false } : {}), later: j.within48Hours === 'no', ...(j.within48Hours === 'uncertain' ? pending('未来 48 小时是否该做，请确认去向') : {}) }));
+  }
+  if (j.worry !== 'no') {
+    if (mixed || j.worry === 'uncertain') worries = local.worries.map(w => ({ ...w, ...pending('请核对担忧内容') }));
+    else worries = [{ key: 'jev-worry', kind: 'worry', source: text, text, pending: false, pendingReason: null, release: { ...UNSET_RELEASE } }];
+    if (j.worry === 'yes' && !worries.length) worries = [{ key: 'jev-worry', kind: 'worry', source: text, text: '', ...pending('未能安全拆分担忧，请填写'), release: { ...UNSET_RELEASE } }];
+  }
+  // A negative model answer cannot silently discard a locally identified item.
+  if (j.action === 'no' && local.tasks.length) tasks = local.tasks.map(t => ({ ...t, ...pending('本地规则发现可能的任务，请确认是否保留') }));
+  if (j.worry === 'no' && local.worries.length) worries = local.worries.map(w => ({ ...w, ...pending('本地规则发现可能的担忧，请确认是否保留') }));
+  return { tasks, worries };
 }

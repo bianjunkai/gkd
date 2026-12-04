@@ -64,12 +64,12 @@ describe('整理结果', () => {
     render(<App store={makeStore()} />);
     const dialog = await typeAndSubmit('给小王发消息确认会议时间。');
     expect(within(dialog).getByRole('heading', { name: '现在能做' })).toBeTruthy();
-    expect(within(dialog).getByText('给小王发消息确认会议时间')).toBeTruthy();
+    expect(within(dialog).getByText('给小王发消息确认会议时间。')).toBeTruthy();
     // 结果项本身就是提案：没有复选框
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '确认' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByText('给小王发消息确认会议时间')).toBeTruthy();
+    expect(screen.getByText('给小王发消息确认会议时间。')).toBeTruthy();
   });
 
   it('场景 3：只有担忧；放下条件待选择时不能直接确认，由用户来选', async () => {
@@ -111,13 +111,16 @@ describe('整理结果', () => {
     const dialog = await typeAndSubmit('周五查投标结果，我担心这次没中。');
     const later = within(dialog).getByRole('heading', { name: '晚点做' });
     expect(later).toBeTruthy();
-    expect(within(dialog).getByText('查投标结果')).toBeTruthy();
-    expect(within(dialog).getByText(/预计 .*回到现在能做/)).toBeTruthy();
+    expect(within(dialog).getByText('周五查投标结果')).toBeTruthy();
+    expect(within(dialog).getByText('唤醒时间待选')).toBeTruthy();
     expect(within(dialog).getByText('担心这次没中')).toBeTruthy();
-    expect(within(dialog).getByText('完成「查投标结果」后放下')).toBeTruthy();
+    expect(within(dialog).getByText('放下条件待选择')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '编辑：担心这次没中' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '关联任务' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '周五查投标结果' }));
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '移除：查投标结果' }));
-    expect(within(dialog).queryByText('查投标结果')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除：周五查投标结果' }));
+    expect(within(dialog).queryByText('周五查投标结果')).toBeNull();
     expect(within(dialog).getByText('放下条件待选择')).toBeTruthy();
     expect(within(dialog).getByText('关联的事已移除，请重新选择放下条件')).toBeTruthy();
   });
@@ -172,12 +175,12 @@ describe('任务', () => {
     render(<App store={store} />);
     const dialog = await typeAndSubmit('给小王发消息确认会议时间。');
     fireEvent.click(within(dialog).getByRole('button', { name: '确认' }));
-    const done = await screen.findByRole('button', { name: '完成：给小王发消息确认会议时间' });
+    const done = await screen.findByRole('button', { name: '完成：给小王发消息确认会议时间。' });
     fireEvent.click(done);
-    await waitFor(() => expect(screen.queryByRole('button', { name: '完成：给小王发消息确认会议时间' })).toBeNull());
-    expect(screen.getByText('已完成「给小王发消息确认会议时间」')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('button', { name: '完成：给小王发消息确认会议时间。' })).toBeNull());
+    expect(screen.getByText('已完成「给小王发消息确认会议时间。」')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
-    expect(await screen.findByRole('button', { name: '完成：给小王发消息确认会议时间' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '完成：给小王发消息确认会议时间。' })).toBeTruthy();
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(promptSpy).not.toHaveBeenCalled();
   });
@@ -221,25 +224,25 @@ describe('任务', () => {
     expect((await store.listJars())[0].status).toBe('SEALED');
   });
 
-  it('改成晚点做：填早于 48 小时的时间会放进现在能做', async () => {
+  it('改成晚点做：早于 48 小时仍保留晚点做', async () => {
     const store = makeStore();
     render(<App store={store} />);
     const dialog = await typeAndSubmit('给小王发消息确认会议时间。');
     fireEvent.click(within(dialog).getByRole('button', { name: '确认' }));
-    fireEvent.click(await screen.findByRole('button', { name: '更多操作：给小王发消息确认会议时间' }));
-    const menu = await screen.findByRole('dialog', { name: '给小王发消息确认会议时间' });
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作：给小王发消息确认会议时间。' }));
+    const menu = await screen.findByRole('dialog', { name: '给小王发消息确认会议时间。' });
     fireEvent.click(within(menu).getByRole('button', { name: '晚点做' }));
     const sheet = await screen.findByRole('dialog', { name: '晚点做' });
     fireEvent.change(within(sheet).getByLabelText('什么时候回到现在能做'), {
       target: { value: toLocalInput(Date.now() + 3600_000) },
     });
-    expect(within(sheet).getByText('早于 48 小时，会直接放进现在能做')).toBeTruthy();
+    expect(within(sheet).getByText('按所选时间唤醒；不会因时间早于 48 小时而改变去向')).toBeTruthy();
     fireEvent.click(within(sheet).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(await screen.findByText('唤醒时间早于 48 小时，已放进现在能做')).toBeTruthy();
+    expect(await screen.findByText('已安排晚点做')).toBeTruthy();
     const t = (await store.listTodos())[0];
-    expect(t.status).toBe('ACTIVE');
-    expect(t.deadlineAt).not.toBeNull();
+    expect(t.status).toBe('DORMANT');
+    expect(t.wakeAt).not.toBeNull();
   });
 });
 
