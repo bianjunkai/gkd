@@ -130,16 +130,17 @@ export function ResultSheet({
   onCommitted: (result: CommitResult, sealedCount: number) => Promise<void>;
   onKept: () => void;
 }) {
-  const [items, setItems] = useState<Item[]>(() => fromProposals(propose(draft.text, new Date(now))));
+  const [referenceTime] = useState(now);
+  const [items, setItems] = useState<Item[]>(() => fromProposals(propose(draft.text, new Date(referenceTime))));
   const [editing, setEditing] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [footNote, setFootNote] = useState<string | null>(null);
-  const [judgment, setJudgment] = useState<Awaited<ReturnType<typeof judgeWithJev>> | null>(null);
-  const [jevStatus, setJevStatus] = useState<'idle' | 'loading' | 'failed' | 'done'>('idle');
+  const [jevStatus, setJevStatus] = useState<'waiting' | 'unavailable' | 'done'>('waiting');
+  const key = jevKey.trim();
+  const judging = jevEnabled && !!key && jevStatus === 'waiting';
   const edited = useRef(false);
-  const request = useRef<AbortController | null>(null);
   const associationRequest = useRef<AbortController | null>(null);
   const [association, setAssociation] = useState<{ key: string; id: string | null; snapshot: string } | null>(null);
   const [associationLoading, setAssociationLoading] = useState<string | null>(null);
@@ -151,36 +152,41 @@ export function ResultSheet({
   const snapshotOf = (key: string) => JSON.stringify({ revision: revision.current.value, draftId: latest.current.draftId, enabled: latest.current.jevEnabled, credential: latest.current.jevKey, worry: latest.current.items.find(i => i.key === key), tasks: latest.current.items.filter(i => i.kind === 'task').map(i => [i.key, i.text]), existing: latest.current.existing });
 
   useEffect(() => () => {
-    request.current?.abort();
-    request.current = null;
     associationRequest.current?.abort();
     associationRequest.current = null;
   }, [draft.id, jevEnabled, jevKey]);
 
   useEffect(() => { setAssociationLoading(null); setAssociation(null); }, [draft.id, jevEnabled, jevKey]);
 
-  async function checkWithJev() {
-    if (!jevEnabled || !jevKey.trim()) return;
-    request.current?.abort();
+  useEffect(() => {
+    if (!jevEnabled || !key) return;
     const controller = new AbortController();
-    request.current = controller;
     const startRevision = revision.current.value;
-    setJudgment(null);
-    setJevStatus('loading');
-    try {
-      const result = await judgeWithJev(draft.text, jevKey.trim(), controller.signal, undefined, new Date(now));
-      if (request.current !== controller || controller.signal.aborted) return;
-      setJudgment(result);
-      if (!edited.current && startRevision === revision.current.value) setItems(fromProposals(proposeWithJev(draft.text, result, new Date(now))));
-      else setFootNote('判断期间提案已修改，未覆盖你的编辑；请自行核对判断。');
-      setJevStatus('done');
-    } catch {
-      if (request.current !== controller || controller.signal.aborted) return;
-      setJevStatus('failed');
-    } finally {
-      if (request.current === controller) request.current = null;
+    setJevStatus('waiting');
+    async function runJudgment() {
+      if (controller.signal.aborted) return;
+      try {
+        const at = new Date(referenceTime);
+        const result = await judgeWithJev(draft.text, key, controller.signal, undefined, at);
+        if (controller.signal.aborted) return;
+        if (result.action === 'uncertain' && result.worry === 'uncertain' && result.within48Hours === 'uncertain') {
+          setJevStatus('unavailable');
+          return;
+        }
+        if (!edited.current && startRevision === revision.current.value) {
+          setItems(fromProposals(proposeWithJev(draft.text, result, at)));
+        } else {
+          setFootNote('保留了你刚才的编辑。');
+        }
+        setJevStatus('done');
+      } catch {
+        if (!controller.signal.aborted) setJevStatus('unavailable');
+      }
     }
-  }
+    // React StrictMode replays the first effect setup and cleanup before the request starts.
+    queueMicrotask(() => void runJudgment());
+    return () => controller.abort();
+  }, [draft.id, draft.text, jevEnabled, key, referenceTime]);
 
   const update = (key: string, patch: Partial<Item>) => {
     edited.current = true;
@@ -290,13 +296,18 @@ export function ResultSheet({
     }
   }
 
-  function condLine(it: Item): { icon: ReactNode; text: string; tone: 'muted' | 'alert' } {
+  function condLine(it: Item): { icon: ReactNode; text: string; tone: 'muted' | 'alert' } | null {
     // 拿不准的项先说明缺什么，不显示成已经确定的去向
     if (it.pending) {
+      if (judging || it.pendingReason) return null;
       return { icon: <PencilIcon />, text: it.text.trim() ? '待你确认' : '内容待补充', tone: 'alert' };
     }
     if (it.kind === 'task') {
-      if (!it.later) return { icon: <CheckIcon />, text: '放进当前列表', tone: 'muted' };
+      if (!it.later) {
+        return it.wake.by === 'time' && it.wake.wakeAt !== null
+          ? { icon: <CalendarIcon />, text: fmtWhen(it.wake.wakeAt, now), tone: 'muted' }
+          : null;
+      }
       if (it.wake.by === 'task') {
         return it.wake.dependsOn
           ? { icon: <LinkIcon />, text: `等「${titleOf(it.wake.dependsOn)}」完成后唤醒`, tone: 'muted' }
@@ -355,7 +366,7 @@ export function ResultSheet({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={items.length === 0 || committing}
+          disabled={items.length === 0 || committing || judging}
           onClick={() => void confirm()}
         >
           {committing ? '保存中…' : '确认'}
@@ -374,23 +385,14 @@ export function ResultSheet({
     </>
   );
 
-  return (
-    <Sheet title="整理结果" subtitle="按本地规则预选，核对后确认" onClose={onClose} footer={footer} tall>
-      {jevEnabled && (
-        <div className="jev-panel">
-          <p className="muted">可选判断会将这条原始输入发送至 OpenRouter 和 TypeSafe。它不提取文字；返回后形成可编辑提案，并判断未来 48 小时是否该做；不会覆盖请求期间的编辑，保存仍需你确认。</p>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={!jevKey.trim() || jevStatus === 'loading'} onClick={() => void checkWithJev()}>
-            {jevStatus === 'loading' ? '判断中…' : '发送此条并获取 Jev 判断'}
-          </button>
-          {!jevKey.trim() && <p className="field-hint">请先在设置中填写 OpenRouter 密钥。</p>}
-          <div role="status" aria-live="polite">
-            {jevStatus === 'failed' && <p className="field-hint is-error">Jev 判断失败，仍使用以下本地规则提案，请自行核对。</p>}
-            {jevStatus === 'done' && judgment && judgment.action === 'uncertain' && judgment.worry === 'uncertain' && judgment.within48Hours === 'uncertain' && <p className="field-hint is-error">未获得明确判断：可能是服务失败、超时或模型不确定。仍使用以下本地规则提案，请自行核对。</p>}
-            {jevStatus === 'done' && judgment && <p className="field-hint">Jev 判断（是／否／不确定）：行动 {judgment.action === 'yes' ? '是' : judgment.action === 'no' ? '否' : '不确定'}；担忧 {judgment.worry === 'yes' ? '是' : judgment.worry === 'no' ? '否' : '不确定'}；未来 48 小时该做 {judgment.within48Hours === 'yes' ? '是' : judgment.within48Hours === 'no' ? '否' : '不确定'}。请自行核对并编辑。</p>}
-          </div>
+  const statusMessage = !jevEnabled ? '这次在本机整理。'
+    : !key ? '还没填 OpenRouter 密钥，这次在本机整理。'
+    : judging ? '正在帮你整理…'
+    : jevStatus === 'unavailable' ? '云端没给出结果，先在本机整理。'
+    : null;
 
-        </div>
-      )}
+  return (
+    <Sheet title="整理结果" subtitle={statusMessage && <span role="status">{statusMessage}</span>} onClose={onClose} footer={footer} tall>
       {items.length === 0 ? (
         <p className="empty">没有要放入的内容。可以保存草稿，稍后再整理。</p>
       ) : (
@@ -419,11 +421,13 @@ export function ResultSheet({
                         onClick={() => setEditing(open ? null : it.key)}
                       >
                         <span className={`item-text${it.text.trim() ? '' : ' is-placeholder'}`}>{label}</span>
-                        <span className={`item-cond${cond.tone === 'alert' ? ' is-alert' : ''}`}>
-                          {cond.icon}
-                          <span>{cond.text}</span>
-                        </span>
-                        {it.pending && it.pendingReason && (
+                        {cond && (
+                          <span className={`item-cond${cond.tone === 'alert' ? ' is-alert' : ''}`}>
+                            {cond.icon}
+                            <span>{cond.text}</span>
+                          </span>
+                        )}
+                        {!judging && it.pending && it.pendingReason && (
                           <span className="item-note is-pending">待确认：{it.pendingReason}</span>
                         )}
                         {it.notice && <span className="item-note">{it.notice}</span>}

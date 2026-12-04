@@ -121,7 +121,7 @@ function parseClockTime(text: string): [number, number] | null {
     const m = Number(colon[2]);
     if (h >= 0 && h < 24 && m >= 0 && m < 60) return [h, m];
   }
-  const m2 = text.match(/(上午|下午|晚上|中午)?\s*([一二两三四五六七八九十\d]{1,3})[点时](半|([一二两三四五六七八九十\d]{1,3})分)?/);
+  const m2 = text.match(/(上午|下午|晚上|中午|明晚)?\s*([一二两三四五六七八九十\d]{1,3})[点时](半|([一二两三四五六七八九十\d]{1,3})分)?/);
   if (m2) {
     const h = cnToNum(m2[2]);
     if (h === null || h > 24) return null;
@@ -134,7 +134,7 @@ function parseClockTime(text: string): [number, number] | null {
       mins = mv;
     }
     if (m2[1] === '下午' && hour < 12) hour += 12;
-    if (m2[1] === '晚上' && hour < 12) hour += 12;
+    if ((m2[1] === '晚上' || m2[1] === '明晚') && hour < 12) hour += 12;
     if (m2[1] === '中午' && hour === 12) hour = 12;
     if (hour >= 0 && hour < 24 && mins >= 0 && mins < 60) return [hour, mins];
   }
@@ -167,6 +167,7 @@ function detectWake(text: string, now: Date): { wakeHint: WakeHint | null; wakeL
   const relRules: Array<[RegExp, number, string]> = [
     [/大后天/, 3, '大后天'],
     [/后天/, 2, '后天'],
+    [/明晚/, 1, '明晚'],
     [/明天/, 1, '明天'],
     [/今天|今晚/, 0, '今天'],
   ];
@@ -177,7 +178,7 @@ function detectWake(text: string, now: Date): { wakeHint: WakeHint | null; wakeL
   const distinct = new Set(found.map((f) => f.offset));
   if (found.length === 1 || (found.length > 1 && distinct.size === 1)) {
     const f = found[0];
-    const clock = parseClockTime(text) ?? (f.offset === 0 ? [20, 0] : [9, 0]);
+    const clock = parseClockTime(text) ?? (f.offset === 0 || f.label === '明晚' ? [20, 0] : [9, 0]);
     return { wakeHint: { at: atTime(now, f.offset, clock[0], clock[1]), label: f.label, estimated: true }, wakeLabel: f.label };
   }
   // found.length > 1 且指向不同 → 歧义，不预填（交给人工确认）

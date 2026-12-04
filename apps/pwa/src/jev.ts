@@ -9,16 +9,27 @@ export interface JevJudgment {
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/systemone';
 const TIMEOUT_MS = 10_000;
-// Initial conservative heuristics, not calibrated probabilities of correctness.
-const HIGH = 0.9;
-const LOW = 0.1;
+// 2026-12-04 小样本校准：noul 达到 0.6 判是，降到 0.4 判否，中间留待确认。
+// choice 选中概率 ≥0.6，返回置信度时须 ≥0.5。关联建议错绑代价高，采用 0.9/0.8 门槛。
+const NOUL_YES = 0.6;
+const NOUL_NO = 0.4;
+const CHOICE_MIN = 0.6;
+const CHOICE_CONF = 0.5;
+const ASSOC_PROB = 0.9;
+const ASSOC_CONF = 0.8;
 const uncertain = (): JevJudgment => ({ action: 'uncertain', worry: 'uncertain', within48Hours: 'uncertain' });
+
+const personalActionRules = [
+  'Read the input as a note in the user’s personal task or calendar inbox.',
+  'Count concrete tasks and appointments for the user even when the subject is omitted, as in “明晚八点在医院开会” or “周五交材料”.',
+  'Exclude events solely about other people (e.g. “他们明晚开会”), canceled plans, passive waiting, and worries without a separate action.',
+].join(' ');
 
 const questions = {
   action: {
     type: 'noul',
-    instructions: 'Does the input explicitly describe an action the user intends to take? Do not infer actions from fears or passive waiting.',
-    criteria: { true: 'An explicit intended action is present.', false: 'No explicit intended action is present.' },
+    instructions: `${personalActionRules} Does the note record a task for the user to do or an appointment for the user to attend?`,
+    criteria: { true: 'The note records a personal task or appointment.', false: 'The note contains no personal task or appointment.' },
   },
   worry: {
     type: 'noul',
@@ -27,11 +38,11 @@ const questions = {
   },
   within48Hours: {
     type: 'choice',
-    instructions: 'Should the explicitly intended action be done within the next 48 hours from the supplied reference time? Not whether it can start now. If unclear choose uncertain.',
+    instructions: `${personalActionRules} Should the task or appointment happen within 48 hours of the supplied reference time, even if it cannot start now?`,
     criteria: {
-      yes: 'The action should be done within 48 hours, even if it cannot start now.',
-      no: 'The action should not be done within 48 hours.',
-      uncertain: 'There is no explicit action or within48Hours is unclear.',
+      yes: 'A personal task or appointment should happen within the next 48 hours.',
+      no: 'There is a personal task or appointment, and it is outside the next 48 hours.',
+      uncertain: 'There is no clear personal task or appointment, or its timing is unclear.',
     },
   },
 } as const;
@@ -45,7 +56,7 @@ function probability(value: unknown): value is number {
 }
 function noul(value: unknown): JevDecision {
   if (!record(value) || value.type !== 'noul' || !probability(value.noul)) return 'uncertain';
-  return value.noul >= HIGH ? 'yes' : value.noul <= LOW ? 'no' : 'uncertain';
+  return value.noul >= NOUL_YES ? 'yes' : value.noul <= NOUL_NO ? 'no' : 'uncertain';
 }
 function choice(value: unknown): JevDecision {
   if (!record(value) || value.type !== 'choice' || !record(value.probabilities)) return 'uncertain';
@@ -54,9 +65,9 @@ function choice(value: unknown): JevDecision {
   if (Math.abs(yes + no + other - 1) > 0.02) return 'uncertain';
   if (value.choice !== 'yes' && value.choice !== 'no' && value.choice !== 'uncertain') return 'uncertain';
   if (value.choice === 'uncertain') return 'uncertain';
-  if (value.confidence !== undefined && (!probability(value.confidence) || value.confidence < 0.8)) return 'uncertain';
+  if (value.confidence !== undefined && (!probability(value.confidence) || value.confidence < CHOICE_CONF)) return 'uncertain';
   const selected = value.choice === 'yes' ? yes : no;
-  return selected >= HIGH ? value.choice : 'uncertain';
+  return selected >= CHOICE_MIN ? value.choice : 'uncertain';
 }
 
 /**
@@ -138,7 +149,7 @@ export async function suggestAssociationWithJev(worry: string, candidates: { id:
       const keys = Object.keys(criteria);
       if (!keys.includes(answer.choice) || Object.keys(answer.probabilities).length !== keys.length || !keys.every(k => probability((answer.probabilities as ObjectRecord)[k]))) return null;
       const probs = answer.probabilities as Record<string, number>;
-      if (Math.abs(keys.reduce((sum, k) => sum + probs[k], 0) - 1) > 0.02 || probs[answer.choice] < HIGH || (answer.confidence !== undefined && (!probability(answer.confidence) || answer.confidence < 0.8))) return null;
+      if (Math.abs(keys.reduce((sum, k) => sum + probs[k], 0) - 1) > 0.02 || probs[answer.choice] < ASSOC_PROB || (answer.confidence !== undefined && (!probability(answer.confidence) || answer.confidence < ASSOC_CONF))) return null;
       const index = keys.indexOf(answer.choice) - 1;
       return index < 0 ? null : options[index].id;
     })();

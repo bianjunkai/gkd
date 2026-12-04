@@ -57,6 +57,14 @@ describe('analyzeInput', () => {
     expect(at.getMinutes()).toBe(0);
   });
 
+  it('「明晚8点」在本地提案和 Jev 提案里都指向次日 20:00', () => {
+    const note = '明晚8点在医院开会';
+    const expected = new Date(2026, 11, 1, 20, 0).getTime();
+    expect(propose(note, monday).tasks[0]?.wakeAt).toBe(expected);
+    const decision = { action: 'yes', worry: 'no', within48Hours: 'yes' } as const;
+    expect(proposeWithJev(note, decision, monday).tasks[0]?.wakeAt).toBe(expected);
+  });
+
   it('多个不同时间指向视为歧义，不预填', () => {
     const h = analyzeInput('今天处理，但下周再提交', monday);
     expect(h.wakeHint).toBeNull();

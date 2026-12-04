@@ -18,8 +18,18 @@ import type { Candidate } from './components/editors';
 
 const defaultStore = new AppStore(idbDriver());
 const JEV_KEY_STORAGE = 'gkd-openrouter-key';
-function readJevKey(): string {
-  try { return localStorage.getItem(JEV_KEY_STORAGE) ?? ''; } catch { return ''; }
+const JEV_ENABLED_STORAGE = 'gkd-jev-enabled';
+function readJevSetting(name: string): string {
+  try { return localStorage.getItem(name) ?? ''; } catch { return ''; }
+}
+function saveJevSetting(name: string, value: string): boolean {
+  try {
+    if (value) localStorage.setItem(name, value);
+    else localStorage.removeItem(name);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // 放下时交还的原文只在内存里留到揭示卡显示为止，不进事件、日志或存储。
@@ -55,17 +65,17 @@ export default function App({ store = defaultStore }: { store?: AppStore }) {
   const [reveal, setReveal] = useState<RevealState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [storageError, setStorageError] = useState(false);
-  // 用户选择将密钥保存在本机；每次启动仍需主动启用并手动发送。
-  const [jevEnabled, setJevEnabled] = useState(false);
-  const [jevKey, setJevKeyState] = useState(readJevKey);
+  const [jevEnabled, setJevEnabledState] = useState(() => readJevSetting(JEV_ENABLED_STORAGE) === '1');
+  const [jevKey, setJevKeyState] = useState(() => readJevSetting(JEV_KEY_STORAGE));
+  const [jevEnabledStorageError, setJevEnabledStorageError] = useState(false);
   const [jevKeyStorageError, setJevKeyStorageError] = useState(false);
+  const setJevEnabled = (value: boolean) => {
+    setJevEnabledState(value);
+    setJevEnabledStorageError(!saveJevSetting(JEV_ENABLED_STORAGE, value ? '1' : ''));
+  };
   const setJevKey = (value: string) => {
     setJevKeyState(value);
-    try {
-      if (value) localStorage.setItem(JEV_KEY_STORAGE, value);
-      else localStorage.removeItem(JEV_KEY_STORAGE);
-      setJevKeyStorageError(false);
-    } catch { setJevKeyStorageError(true); }
+    setJevKeyStorageError(!saveJevSetting(JEV_KEY_STORAGE, value));
   };
   const [reduceMotion, setReduceMotion] = useReduceMotion();
   const appRef = useRef<HTMLDivElement>(null);
@@ -376,6 +386,7 @@ export default function App({ store = defaultStore }: { store?: AppStore }) {
             <SettingsView
               jevEnabled={jevEnabled}
               setJevEnabled={setJevEnabled}
+              jevEnabledStorageError={jevEnabledStorageError}
               jevKey={jevKey}
               setJevKey={setJevKey}
               jevKeyStorageError={jevKeyStorageError}

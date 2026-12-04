@@ -17,7 +17,8 @@ describe('judgeWithJev', () => {
   it('sends raw state and typed questions to System One and maps strong answers', async () => {
     const fetcher = transport({ answers });
     const reference = new Date('2026-12-04T08:10:00.000Z');
-    const result = await judgeWithJev('虚构：现在发消息', 'test-key', undefined, fetcher, reference);
+    const note = '明天晚上八点到医院开会';
+    const result = await judgeWithJev(note, 'test-key', undefined, fetcher, reference);
     expect(result).toEqual({ action: 'yes', worry: 'no', within48Hours: 'yes' });
     const [url, init] = vi.mocked(fetcher).mock.calls[0];
     expect(url).toBe('https://openrouter.ai/api/v1/systemone');
@@ -25,10 +26,15 @@ describe('judgeWithJev', () => {
     expect(init?.headers).toEqual({ Authorization: 'Bearer test-key', 'Content-Type': 'application/json' });
     const body = JSON.parse(init!.body as string);
     expect(body.model).toBe('typesafe/jev-1.14');
-    expect(body.state.text).toBe('虚构：现在发消息');
+    expect(body.state.text).toBe(note);
     expect(body.state.referenceTime).toBe('2026-12-04T08:10:00.000Z');
     expect(body.state.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(body.state.utcOffsetMinutes).toBe(-reference.getTimezoneOffset());
+    for (const question of [body.questions.action, body.questions.within48Hours]) {
+      expect(question.instructions).toContain('even when the subject is omitted');
+      expect(question.instructions).toContain('明晚八点在医院开会');
+      expect(question.instructions).toContain('他们明晚开会');
+    }
     expect(body.questions.within48Hours.instructions).toContain('48 hours');
     expect(body.questions.action.type).toBe('noul');
     expect(body.questions.worry.type).toBe('noul');

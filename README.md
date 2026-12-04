@@ -82,7 +82,7 @@ npm.cmd run build --workspace @gkd/miniprogram
 
 ## 认知卸载原型（apps/pwa）
 
-与上述 GTD MVP 并行的新方向原型：纯端侧 React + IndexedDB（独立命名空间 `gkd-cognitive-p0`），无后端、无账户、不接入外部模型；不连接 FastAPI，也不进入 `npm.cmd run build` 主构建链。需求、设计与实现记录见 [归刻-认知卸载-PRD](归刻-认知卸载-PRD.md)、[归刻-认知卸载-整体设计](归刻-认知卸载-整体设计.md) 与 [docs/认知卸载-切片A-实现记录](docs/认知卸载-切片A-实现记录.md)。
+与上述 GTD MVP 并行的新方向原型。React + IndexedDB（独立命名空间 `gkd-cognitive-p0`），无应用后端和账户。默认使用本地规则。在设置中启用 Jev 并填写 OpenRouter 密钥后，提交输入或打开草稿整理时会自动请求 Jev。开关与密钥在本机保存。PWA 独立构建，需求、设计与实现记录见 [归刻-认知卸载-PRD](归刻-认知卸载-PRD.md)、[归刻-认知卸载-整体设计](归刻-认知卸载-整体设计.md) 与 [docs/认知卸载-切片A-实现记录](docs/认知卸载-切片A-实现记录.md)。
 
 ```powershell
 npm.cmd --prefix apps/pwa ci         # 安装依赖
@@ -97,9 +97,11 @@ npm.cmd --prefix apps/pwa run build  # tsc --noEmit + vite build
 
 安卓壳（Capacitor 9，2026-12-02）：
 
-- 包名 `com.gkd.guike`，应用名「归刻」；**未声明任何危险权限，INTERNET 已移除**——应用在系统层面无网络能力。
+- 包名 `com.gkd.guike`，应用名「归刻」。INTERNET 权限已于 2026-12-04 随 Jev 云端判断接入恢复（12-02 曾移除）。Jev 默认关闭。启用并配置密钥后，整理中的原文自动通过 OpenRouter 发往 TypeSafe。关闭、缺少密钥或未获得明确判断时，整理面板说明本次使用本地规则。详见 FR-10。
 - 本机工具链：JDK 21 与 Android SDK 位于 `D:\android-toolchain\`（SDK 平台 37.0 / build-tools 36.0.0）；项目含中文路径，`android/gradle.properties` 已加 `android.overridePathCheck=true`。
-- 构建：`apps/pwa` 下 `npm run build && npx cap sync android`，然后 `apps/pwa/android` 下 `JAVA_HOME=D:/android-toolchain/jdk-21.0.13.1+2 ./gradlew assembleDebug`。产物 `apps/pwa/android/app/build/outputs/apk/debug/app-debug.apk`。
+- Windows 打包：在 `apps/pwa` 依次运行 `npm.cmd run build`、`npx.cmd --no-install cap sync android`。进入 `apps/pwa/android` 后设置 `$env:JAVA_HOME = 'D:/android-toolchain/jdk-21.0.13.1+2'`，运行 `.\gradlew.bat assembleDebug`（依赖已缓存时可加 `--offline`）。产物为 `apps/pwa/android/app/build/outputs/apk/debug/app-debug.apk`。
+- Android 安全区域由原生容器统一处理。原生背景延伸到系统栏，WebView 内容避开状态栏、挖孔、底部导航栏和软键盘。真机安装与布局仍待验证。
+- 调试 APK 1.4（`versionCode 5`）用整理分组和时间呈现判断结果。等待或使用本地规则时，提示显示在「整理结果」标题下。从 1.2 或更早版本升级后，在设置开启一次即可使用 Jev 自动判断。Jev 真机自动调用待验证。
 - 更新 = 重新构建后覆盖安装（数据保留）；卸载即清空全部数据。Gradle 走腾讯镜像、Maven 走阿里云镜像。
 
 ## 配置与隐私

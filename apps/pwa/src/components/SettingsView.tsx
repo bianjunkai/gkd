@@ -8,6 +8,7 @@ import { TrashIcon } from './Icons';
 export function SettingsView({
   jevEnabled,
   setJevEnabled,
+  jevEnabledStorageError,
   jevKey,
   setJevKey,
   jevKeyStorageError,
@@ -21,6 +22,7 @@ export function SettingsView({
 }: {
   jevEnabled: boolean;
   setJevEnabled: (v: boolean) => void;
+  jevEnabledStorageError: boolean;
   jevKey: string;
   setJevKey: (v: string) => void;
   jevKeyStorageError: boolean;
@@ -75,17 +77,18 @@ export function SettingsView({
 
       <section className="panel" aria-labelledby="s-jev">
         <h2 id="s-jev" className="section-title">可选的 Jev 判断</h2>
-        <p className="muted">默认关闭。启用并在整理时主动请求后，原始输入会通过 OpenRouter 发送给 TypeSafe 的 Jev 服务；请勿发送不愿分享的敏感内容。服务方可能按其政策处理数据。</p>
+        <p className="muted" id="jev-automatic-help">默认关闭。开启后，每次提交输入或打开草稿进行整理时，原文会自动通过 OpenRouter 发送给 TypeSafe 的 Jev 服务。开关会保存在本机，随时可以关闭。</p>
         <label className="field">
           <span className="field-label">你的 OpenRouter API 密钥（保存在本机）</span>
           <input className="field-input" type="password" autoComplete="off" value={jevKey} onChange={(e) => setJevKey(e.target.value)} />
         </label>
         <label className="switch-row">
-          <input type="checkbox" checked={jevEnabled} onChange={(e) => setJevEnabled(e.target.checked)} />
-          <span>启用可选 Jev 判断</span>
+          <input type="checkbox" checked={jevEnabled} aria-describedby="jev-automatic-help" onChange={(e) => setJevEnabled(e.target.checked)} />
+          <span>启用 Jev 自动判断</span>
         </label>
+        {jevEnabledStorageError && <p role="alert">无法保存开关。重启后可能恢复上次保存的状态。</p>}
         {jevKeyStorageError && <p role="alert">无法保存密钥，仅本次运行可用。</p>}
-        <p className="muted">密钥保存在设备的应用／浏览器存储中，并非硬件加密；清空输入可删除。每次启动后需重新启用，判断仍须自行核对。</p>
+        <p className="muted">密钥保存在设备的应用／浏览器存储中，并非硬件加密；清空输入可删除。</p>
       </section>
 
       <section className="panel" aria-labelledby="s-data">
@@ -93,7 +96,7 @@ export function SettingsView({
           数据与隐私
         </h2>
         <p className="muted">任务和心事保存在这台设备的浏览器里，清除站点数据后无法找回。默认不上传；使用可选 Jev 判断时，输入会发送给上述服务方。</p>
-        <p className="muted">整理结果是本地规则预选；可选模型仅提供判断参考，不提取内容。请自行核对。</p>
+        <p className="muted">整理结果由你核对后保存。Jev 关闭或不可用时，归刻使用本地规则。</p>
         <button type="button" className="btn btn-ghost is-danger" onClick={() => setConfirmClear(true)}>
           清空本地资料
         </button>

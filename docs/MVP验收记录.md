@@ -169,3 +169,52 @@ Windows、Node 24.13.1、Python 3.14.3、SQLite、本机 Chrome。使用仓库�
 文档同步：README「配置与隐私」补充 GLM 端点与配置说明；[实现决策](实现决策.md) 第 3 节记录信封行为与适配取舍；`开发计划.md` 第 0 节后端计数更新为 125。
 
 仍未验证：真实 API 密钥的首次真实调用（工作包 2 保持未完成）、`text.format` 严格 JSON Schema 在智谱 Responses 端点的实际支持、Coding Plan 密钥对 `/api/v1` 的模型权限、供应商留存政策。这些必须在拿到密钥后按 README 的隐私说明逐项确认。
+
+## 2026-12-04 认知卸载 PWA 的 Android 安全区
+
+| 检查 | 命令 | 实际结果 |
+| --- | --- | --- |
+| 工作区单测 | `npm.cmd test` | 118 项通过 |
+| PWA 单测与组件测试 | `npm.cmd --prefix apps/pwa test` | 106 项通过 |
+| 前端构建与 Android 同步 | 在 `apps/pwa` 依次运行 `npm.cmd run build`、`npx.cmd --no-install cap sync android` | 均成功 |
+| Android 调试包 | 在 `apps/pwa/android` 设置 `$env:JAVA_HOME = 'D:/android-toolchain/jdk-21.0.13.1+2'` 后运行 `.\gradlew.bat --offline assembleDebug` | 退出码 0。首次在沙箱内因 Gradle 缓存锁文件无写权限失败，使用现有缓存获准重跑后成功 |
+| 调试包签名与配置 | `apksigner.bat verify --print-certs`、`aapt2.exe dump badging`、`aapt2.exe dump xmltree --file AndroidManifest.xml`，目标均为 `app-debug.apk` | 签名与上一包一致，应用 ID `com.gkd.guike`，版本 1.1（2），清单包含 `adjustResize`，内置 Capacitor 配置关闭自动 Insets 处理 |
+| Android 设备 | `adb.exe devices -l` | 无已连接设备。未覆盖安装或验证 Android 实际 Insets 与软键盘表现 |
+
+使用 Playwright 和本机 Chrome 检查生产构建。模拟 44px 顶部安全区时，首页标题栏的顶部内边距为 56px，关闭模拟时为 12px。首页和设置页在 390 × 740 视口内检查顶部控件，缩短至 390 × 440 后检查输入框、提交按钮和整理面板标题，均在可见区域。浏览器截图位于本地 `.cache/qa/pwa-safe-area-*.png`。
+
+## 2026-12-04 Jev 中文日程速记
+
+| 检查 | 命令 | 实际结果 |
+| --- | --- | --- |
+| 请求回归 | `npm.cmd --prefix apps/pwa test -- src/jev.test.ts src/ResultSheet.jev-ui.test.tsx` | 旧提示词有 1 项失败，出站请求缺少省略主语的判断规则 |
+| PWA 单测与组件测试 | `npm.cmd --prefix apps/pwa test` | 修改后 107 项通过。覆盖出站提示词和次日 20:00 的提案时间 |
+| 工作区单测 | `npm.cmd test` | 119 项通过 |
+| 前端构建与同步 | 在 `apps/pwa` 依次运行 `npm.cmd run build`、`npx.cmd --no-install cap sync android` | 均成功 |
+| Android 调试包 | 在 `apps/pwa/android` 设置 `$env:JAVA_HOME = 'D:/android-toolchain/jdk-21.0.13.1+2'` 后运行 `.\gradlew.bat --offline assembleDebug` | 成功，包名 `com.gkd.guike`，版本 1.2（3） |
+
+以北京时间 2026-12-04 22:30 为基准，用 `node --input-type=module` 注入模拟响应，覆盖明晚和下周的会议、他人会议、取消、等待、担忧、混合句以及行动分数 0.38 的响应，共 9 项通过。「明晚8点」在首轮没有预填时间，补充本地解析后得到次日 20:00。模拟验证了请求与应用处理，真实 Jev 对新提示词的评分和真机覆盖安装待验证。
+
+## 2026-12-04 Jev 开关与自动判断（FR-10）
+
+| 检查 | 命令 | 实际结果 |
+| --- | --- | --- |
+| PWA 单测与组件测试 | `npm.cmd --prefix apps/pwa test` | 108 项通过，覆盖开关重启恢复、自动发送、避免重复请求、请求取消、编辑保留和本地回退 |
+| 工作区单测 | `npm.cmd test` | 119 项通过 |
+| 前端构建与 Android 同步 | 在 `apps/pwa` 依次运行 `npm.cmd run build`、`npx.cmd --no-install cap sync android` | 均成功 |
+| 生产页面 | `node` 执行 Playwright 脚本，拦截 Jev 网络请求 | 刷新后开关恢复，提交自动发送一次，HTTP 503 回落本地，关闭后无云端请求。截图位于 `.cache/qa/jev-automatic-*.png` 和 `.cache/qa/jev-local-fallback.png` |
+| Android 调试包 | 在 `apps/pwa/android` 设置 `$env:JAVA_HOME = 'D:/android-toolchain/jdk-21.0.13.1+2'`，运行 `.\gradlew.bat --offline assembleDebug` | 构建成功。版本 1.3（4），与 1.2 签名一致，包内前端与生产构建哈希一致 |
+
+测试使用虚构文本和模拟响应。OpenRouter 实际调用与 Android 真机退出后重启仍待验证。
+
+## 2026-12-05 整理面板精简（FR-02、FR-10）
+
+| 检查 | 命令 | 实际结果 |
+| --- | --- | --- |
+| PWA 测试 | `npm.cmd --prefix apps/pwa test` | 108 项通过，覆盖判断完成时的分组与时间、确认门槛和本地回退 |
+| 工作区单测 | `npm.cmd test` | 119 项通过 |
+| 前端构建与同步 | 在 `apps/pwa` 依次运行 `npm.cmd run build`、`npx.cmd --no-install cap sync android` | 均成功 |
+| 浏览器布局 | `node` 执行 Playwright 脚本，拦截 Jev 请求 | 390px 检查等待状态和会议时间，320px 检查回退提示单行显示。状态文字与背景的最小对比度为 4.66:1。截图位于 `.cache/qa/jev-quiet-*.png` |
+| Android 调试包 | 在 `apps/pwa/android` 设置 `$env:JAVA_HOME = 'D:/android-toolchain/jdk-21.0.13.1+2'`，运行 `.\gradlew.bat --offline assembleDebug` | 构建成功，版本 1.4（5），签名与 1.3 一致，包内前端资源与生产构建哈希一致 |
+
+浏览器使用模拟响应。Android 真机布局尚未验证。
