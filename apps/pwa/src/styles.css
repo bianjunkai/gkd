@@ -94,11 +94,27 @@ button {
 }
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 0 8px;
+  /* 负边距抵消 .app 左右内边距，让背景铺满；顶部内边距含安全区，
+     安卓状态栏叠加时 logo 始终钉在通知栏下方，不随长列表滚走 */
+  margin: calc(-8px - env(safe-area-inset-top, 0px)) -16px 0;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+  background: linear-gradient(to bottom, var(--bg) 78%, rgba(228, 234, 242, 0));
+}
+
+@media (min-width: 600px) {
+  .topbar {
+    margin-left: -24px;
+    margin-right: -24px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
 }
 
 .brand {
